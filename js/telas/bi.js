@@ -1,0 +1,166 @@
+import { db } from '../app.js';
+import { h, ler, data } from '../util.js';
+
+// BI Produção | Fênix — mesma organização do antigo "BI FENIX" (Apps Script):
+//  Produção Externa (Aguardando retorno · Entregues/Histórico · Faltas e conferência) e Calandra.
+let view = 'externa', externalTab = 'aguardando', activeProduct = 'TODOS', pendingOnly = false, lateOnly = false;
+const filtros = { faccao: '', status: '', conferencia: '', cor: '', grade: '', busca: '' };
+const filtrosCal = { cp: '', cc: '', cg: '', cb: '' };
+let facData = [], calData = [];
+
+const fmt = (n) => (Number(n) || 0).toLocaleString('pt-BR', { maximumFractionDigits: 2 });
+const sum = (rows, k) => rows.reduce((a, r) => a + (Number(r[k]) || 0), 0);
+const unique = (arr) => [...new Set(arr.filter(Boolean))].sort((a, b) => String(a).localeCompare(String(b), 'pt-BR', { numeric: true }));
+const cores = { orange: '#c2410c', emerald: '#047857', amber: '#b45309', rose: '#be123c' };
+const metric = (nome, valor, tom = 'orange') => `<div class="bi-card"><div class="bi-kpi-rot">${h(nome)}</div><div class="bi-kpi" style="color:${cores[tom]}">${fmt(valor)}</div></div>`;
+const isIssue = (x) => x.diferencaPartes > 0 || x.pendentesConferencia > 0 || (x.entregue && x.saldo > 0);
+
+async function lerTudo(montar) {
+  const tudo = []; let i = 0;
+  for (;;) { const lote = await ler(montar().range(i, i + 999)); tudo.push(...lote); if (lote.length < 1000) break; i += 1000; }
+  return tudo;
+}
+
+async function carregar() {
+  const [envios, retornos, cal] = await Promise.all([
+    lerTudo(() => db.from('v_envios').select('*').order('data_envio')),
+    lerTudo(() => db.from('v_retornos').select('envio_id,data_retorno,data_conferencia,ret_cima,ret_baixo,obs').order('data_retorno')),
+    lerTudo(() => db.from('v_calandra_estoque').select('*').eq('status', 'Ativo')),
+  ]);
+  const porEnvio = new Map();
+  retornos.forEach(r => { if (!porEnvio.has(r.envio_id)) porEnvio.set(r.envio_id, []); porEnvio.get(r.envio_id).push(r); });
+  facData = envios.map(e => {
+    const rs = porEnvio.get(e.id) || [];
+    const conj = e.valor_cima != null && e.valor_baixo != null;
+    const semConf = rs.filter(r => !r.data_conferencia).length;
+    const entregue = !!e.data_retorno;
+    return {
+      id: e.id, lote: e.lote, sublote: e.sublote, produto: e.produto, cor: e.cor || '', grade: e.tamanho || '', faccao: e.faccao,
+      qtd: e.qtd, retornado: e.retornado, saldo: entregue ? 0 : e.saldo, saldoTeorico: e.saldo, status: e.status,
+      entregue, dataEntrega: data(e.data_retorno), envio: data(e.data_envio), previsao: data(e.previsao),
+      situacaoPrazo: e.atraso, atrasado: !entregue && e.atraso === 'Atrasado',
+      diferencaPartes: conj ? Math.abs((e.ret_cima || 0) - (e.ret_baixo || 0)) : 0,
+      pendentesConferencia: semConf, parcialCount: rs.length,
+      statusConferencia: !rs.length ? 'Sem registro de retorno' : semConf ? 'Retorno a conferir' : e.retornado >= e.qtd ? 'Retorno total' : 'Retorno parcial',
+      observacoesConferencia: rs.map(r => r.obs).filter(Boolean),
+      detalhesRetorno: rs.map(r => ({ data: data(r.data_retorno), cima: r.ret_cima, baixo: r.ret_baixo, conferencia: data(r.data_conferencia) || '-' })),
+    };
+  });
+  calData = cal.map(c => ({ id: c.codigo, lote: c.lotes_origem || c.descricao || c.codigo, produto: c.produto, cor: c.cor || '', grade: c.tamanho || '', tipo: c.tipo,
+    qtdTotal: c.qtd, aguardando: c.saldo, emProducao: c.em_operacao, realizado: c.realizado }));
+}
+
+export async function render(el) {
+  el.innerHTML = '<div class="carregando-tela"><div class="spinner"></div><p>Carregando dados…</p></div>';
+  await carregar();
+  desenhar(el);
+}
+
+function sel(id, rotulo, valores, atual, vazio) {
+  return `<label class="campo">${rotulo}<select id="${id}"><option value="">${vazio}</option>${unique(valores).map(v => `<option ${v === atual ? 'selected' : ''}>${h(v)}</option>`).join('')}</select></label>`;
+}
+
+function desenhar(el) {
+  el.innerHTML = `
+    <div class="bi-topo"><div><h1>BI Produção | Fênix</h1><p>Facções, retornos parciais e Calandra</p></div>
+      <button class="btn peq" id="bi-reload">↻ Atualizar</button></div>
+    <div class="abas"><button data-v="externa" class="${view === 'externa' ? 'ativo' : ''}">Produção Externa</button><button data-v="calandra" class="${view === 'calandra' ? 'ativo' : ''}">Calandra</button></div>
+    <div id="bi-corpo"></div>`;
+  el.querySelectorAll('[data-v]').forEach(b => b.onclick = () => { view = b.dataset.v; desenhar(el); });
+  el.querySelector('#bi-reload').onclick = () => render(el);
+  const corpo = el.querySelector('#bi-corpo');
+  if (view === 'calandra') return desenharCalandra(corpo);
+  desenharExterna(corpo);
+}
+
+function desenharExterna(corpo) {
+  const prods = unique(facData.map(x => x.produto));
+  if (activeProduct !== 'TODOS' && !prods.includes(activeProduct)) activeProduct = 'TODOS';
+  corpo.innerHTML = `
+    <div class="bi-pills">
+      <button class="bi-pill ${externalTab === 'aguardando' ? 'ativo' : ''}" data-ext="aguardando">Aguardando retorno (${fmt(facData.filter(x => !x.entregue).length)})</button>
+      <button class="bi-pill ${externalTab === 'entregues' ? 'ativo' : ''}" data-ext="entregues">Entregues / Histórico (${fmt(facData.filter(x => x.entregue).length)})</button>
+      <button class="bi-pill ${externalTab === 'faltas' ? 'ativo' : ''}" data-ext="faltas">Faltas e conferência (${fmt(facData.filter(isIssue).length)})</button>
+    </div>
+    <div class="bi-kpis" id="bi-kpis"></div>
+    <div class="bi-card">
+      <h3 style="margin:0 0 8px">Produtos</h3>
+      <div class="bi-pills">${['TODOS', ...prods].map(p => `<button class="bi-pill ${activeProduct === p ? 'ativo' : ''}" data-prod="${h(p)}">${p === 'TODOS' ? 'Todos os produtos' : h(p)}</button>`).join('')}</div>
+      <div class="grade g3" style="margin-top:10px">
+        ${sel('faccao', 'Facção', facData.map(x => x.faccao), filtros.faccao, 'Todas')}
+        ${sel('status', 'Status da Facção', facData.map(x => x.status), filtros.status, 'Todos')}
+        ${sel('conferencia', 'Conferência de Retorno', ['Sem registro de retorno', 'Retorno a conferir', 'Retorno parcial', 'Retorno total'], filtros.conferencia, 'Todos')}
+        ${sel('cor', 'Cor', facData.map(x => x.cor), filtros.cor, 'Todas')}
+        ${sel('grade', 'Grade', facData.map(x => x.grade), filtros.grade, 'Todas')}
+        <label class="campo">Busca<input id="busca" placeholder="Lote, sublote..." value="${h(filtros.busca)}"></label>
+      </div>
+      <div class="bi-pills" style="margin-top:10px"><button class="bi-pill ${pendingOnly ? 'ativo' : ''}" id="onlyPending">Somente pendentes</button>
+        <button class="bi-pill ${lateOnly ? 'ativo' : ''}" id="onlyLate">Somente atrasados</button><button class="btn peq" id="limpar">Limpar filtros</button></div>
+    </div>
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-top:12px"><h2 style="margin:0">Sublotes / Retornos / Conferência</h2><span class="muted peq" id="rowsCount"></span></div>
+    <div id="bi-cards"></div>`;
+  corpo.querySelectorAll('[data-ext]').forEach(b => b.onclick = () => { externalTab = b.dataset.ext; pendingOnly = false; lateOnly = false; desenharExterna(corpo); });
+  corpo.querySelectorAll('[data-prod]').forEach(b => b.onclick = () => { activeProduct = b.dataset.prod; desenharExterna(corpo); });
+  Object.keys(filtros).forEach(k => corpo.querySelector('#' + k).addEventListener(k === 'busca' ? 'input' : 'change', (e) => { filtros[k] = e.target.value; filtrar(corpo); }));
+  corpo.querySelector('#onlyPending').onclick = () => { pendingOnly = !pendingOnly; desenharExterna(corpo); };
+  corpo.querySelector('#onlyLate').onclick = () => { lateOnly = !lateOnly; desenharExterna(corpo); };
+  corpo.querySelector('#limpar').onclick = () => { activeProduct = 'TODOS'; Object.keys(filtros).forEach(k => filtros[k] = ''); pendingOnly = false; lateOnly = false; desenharExterna(corpo); };
+  filtrar(corpo);
+}
+
+function filtrar(corpo) {
+  const f = filtros, q = f.busca.toLocaleLowerCase('pt-BR').trim();
+  const rows = facData.filter(x => (externalTab === 'aguardando' ? !x.entregue : externalTab === 'entregues' ? x.entregue : isIssue(x))
+    && (activeProduct === 'TODOS' || x.produto === activeProduct) && (!f.faccao || x.faccao === f.faccao) && (!f.status || x.status === f.status)
+    && (!f.cor || x.cor === f.cor) && (!f.grade || x.grade === f.grade) && (!f.conferencia || x.statusConferencia === f.conferencia)
+    && (!pendingOnly || (!x.entregue && x.saldo > 0)) && (!lateOnly || (x.entregue ? x.situacaoPrazo === 'Entregue com atraso' : x.atrasado))
+    && (!q || [x.lote, x.sublote, x.faccao, x.produto].join(' ').toLocaleLowerCase('pt-BR').includes(q)));
+  const k = corpo.querySelector('#bi-kpis');
+  if (externalTab === 'entregues') k.innerHTML = metric('Registros entregues', rows.length, 'emerald') + metric('Peças enviadas', sum(rows, 'qtd')) + metric('Entregues com atraso', rows.filter(x => x.situacaoPrazo === 'Entregue com atraso').length, 'rose') + metric('Com diferenças para conferir', rows.filter(isIssue).length, 'amber');
+  else if (externalTab === 'faltas') k.innerHTML = metric('Registros para conferir', rows.length, 'amber') + metric('Diferença entre partes', sum(rows, 'diferencaPartes'), 'rose') + metric('Registros sem conferência', sum(rows, 'pendentesConferencia'), 'amber') + metric('Entregues com saldo teórico', rows.filter(x => x.entregue && x.saldoTeorico > 0).length);
+  else k.innerHTML = metric('Quantidade enviada', sum(rows, 'qtd')) + metric('Peças retornadas', sum(rows, 'retornado'), 'emerald') + metric('Saldo ainda não retornado', sum(rows, 'saldo'), 'amber') + metric('Pendências atrasadas', sum(rows.filter(x => x.atrasado), 'saldo'), 'rose');
+  corpo.querySelector('#rowsCount').textContent = `${fmt(rows.length)} registros · ${fmt(unique(rows.map(x => x.sublote)).length)} sublotes distintos`;
+  const root = corpo.querySelector('#bi-cards');
+  if (!rows.length) { root.innerHTML = '<div class="bi-card vazio">Nenhum registro para os filtros selecionados.</div>'; return; }
+  const byGrade = new Map(); rows.forEach(r => { const g = r.grade || 'ÚNICO'; if (!byGrade.has(g)) byGrade.set(g, []); byGrade.get(g).push(r); });
+  const sizes = ['PP', 'P', 'M', 'G', 'GG', 'XG', 'G1', 'G2', 'G3', 'ÚNICO'];
+  const ord = (a, b) => { const ia = sizes.indexOf(a), ib = sizes.indexOf(b); if (ia >= 0 && ib >= 0) return ia - ib; if (ia >= 0) return -1; if (ib >= 0) return 1; return a.localeCompare(b, 'pt-BR', { numeric: true }); };
+  const badge = (s) => { const t = String(s || '').toLowerCase(); const c = t.includes('atras') ? 'erro' : t.includes('prazo') && t.includes('entregue') ? 'ok' : t.includes('no prazo') ? 'info' : 'alerta'; return `<span class="chip ${c}">${h(s)}</span>`; };
+  root.innerHTML = [...byGrade.keys()].sort(ord).map(g => { const grupo = byGrade.get(g); return `<section style="margin-top:14px">
+    <div class="bi-grade-cab"><div><span class="bi-grade">${h(g)}</span>${fmt(grupo.length)} registros</div><span>${fmt(sum(grupo, 'saldo'))} pendentes</span></div>
+    <div class="bi-grid">${grupo.map(x => `<article class="bi-card">
+      <div style="display:flex;justify-content:space-between;gap:6px;align-items:flex-start"><span style="font-weight:800;color:#c2410c;font-size:.85rem">${h(x.sublote)}</span>${badge(x.situacaoPrazo)}</div>
+      <div><h3 style="margin:4px 0;display:flex;gap:6px;flex-wrap:wrap;align-items:center">${h(x.produto)} <span class="bi-tam">${h(x.grade || 'ÚNICO')}</span></h3>
+        <div class="muted peq">${h(x.cor)} · ${h(x.faccao)} · Lote ${h(x.lote)}</div></div>
+      <div class="bi-nums"><div><small>Enviado</small><b>${fmt(x.qtd)}</b></div><div><small>Retornado</small><b style="color:#047857">${fmt(x.retornado)}</b></div><div><small>Pendente</small><b style="color:#c2410c">${fmt(x.saldo)}</b></div></div>
+      <div class="peq"><div><b>Status Facção:</b> ${h(x.status)} · <b>Prazo:</b> ${h(x.situacaoPrazo)}${x.entregue && x.dataEntrega ? ' (' + h(x.dataEntrega) + ')' : ''}</div>
+        <div><b>Enviado:</b> ${h(x.envio || '-')} · <b>Previsão:</b> ${h(x.previsao || '-')}</div>
+        ${x.observacoesConferencia.length ? `<div class="aviso-box"><b>Observações de conferência:</b> ${x.observacoesConferencia.map(h).join('; ')}</div>` : ''}
+        ${x.pendentesConferencia ? `<div style="color:#b45309;font-weight:700">${fmt(x.pendentesConferencia)} retorno(s) sem conferência</div>` : ''}</div>
+      <details class="peq" style="border-top:1px solid var(--linha);padding-top:6px"><summary style="font-weight:700;color:#c2410c;cursor:pointer">Retornos parciais (${fmt(x.parcialCount)})</summary>
+        ${x.detalhesRetorno.length ? `<table style="width:100%;margin-top:6px"><thead><tr><th>Data</th><th class="n">Cima</th><th class="n">Baixo</th><th>Conferência</th></tr></thead><tbody>${x.detalhesRetorno.map(r => `<tr><td>${h(r.data || '-')}</td><td class="n">${fmt(r.cima)}</td><td class="n">${fmt(r.baixo)}</td><td>${h(r.conferencia)}</td></tr>`).join('')}</tbody></table>` : '<p class="muted">Nenhum retorno registrado.</p>'}</details>
+    </article>`).join('')}</div></section>`; }).join('');
+}
+
+function desenharCalandra(corpo) {
+  corpo.innerHTML = `<div class="bi-kpis" id="kcal"></div>
+    <div class="bi-card"><h2 style="margin:0 0 4px">Estoque e operações da Calandra</h2>
+      <p class="muted peq">Saldos do estoque da Calandra (itens ativos).</p>
+      <div class="grade g4">
+        ${sel('cp', 'Produto', calData.map(x => x.produto), filtrosCal.cp, 'Todos')}
+        ${sel('cc', 'Cor', calData.map(x => x.cor), filtrosCal.cc, 'Todas')}
+        ${sel('cg', 'Grade', calData.map(x => x.grade), filtrosCal.cg, 'Todas')}
+        <label class="campo">Lote / estoque<input id="cb" placeholder="Buscar" value="${h(filtrosCal.cb)}"></label></div></div>
+    <div class="tabela-wrap" style="margin-top:12px"><table><thead><tr><th>Lote / Estoque</th><th>Produto</th><th>Cor</th><th>Grade</th><th>Tipo</th><th class="n">Qtd.</th><th class="n">Disponível</th><th class="n">Em operação</th><th class="n">Realizado</th></tr></thead><tbody id="tcal"></tbody></table></div>`;
+  Object.keys(filtrosCal).forEach(k => corpo.querySelector('#' + k).addEventListener(k === 'cb' ? 'input' : 'change', (e) => { filtrosCal[k] = e.target.value; filtrarCal(corpo); }));
+  filtrarCal(corpo);
+}
+
+function filtrarCal(corpo) {
+  const { cp, cc, cg } = filtrosCal, q = filtrosCal.cb.toLowerCase().trim();
+  const rows = calData.filter(x => (!cp || x.produto === cp) && (!cc || x.cor === cc) && (!cg || x.grade === cg) && (!q || [x.lote, x.id, x.produto].join(' ').toLowerCase().includes(q)));
+  corpo.querySelector('#kcal').innerHTML = metric('Disponível', sum(rows, 'aguardando'), 'amber') + metric('Em operação', sum(rows, 'emProducao')) + metric('Realizado (dos itens ativos)', sum(rows, 'realizado'), 'emerald') + metric('Estoques ativos', rows.length);
+  corpo.querySelector('#tcal').innerHTML = rows.map(x => `<tr><td class="forte">${h(x.lote)}<div class="muted" style="font-size:10px">${h(x.id)}</div></td><td>${h(x.produto)}</td><td>${h(x.cor)}</td><td>${h(x.grade)}</td><td>${h(x.tipo)}</td>
+    <td class="n">${fmt(x.qtdTotal)}</td><td class="n forte" style="color:#b45309">${fmt(x.aguardando)}</td><td class="n forte" style="color:#c2410c">${fmt(x.emProducao)}</td><td class="n">${fmt(x.realizado)}</td></tr>`).join('')
+    || '<tr><td colspan="9" class="vazio">Nenhum estoque ativo encontrado.</td></tr>';
+}
