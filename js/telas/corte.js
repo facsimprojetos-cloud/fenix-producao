@@ -52,6 +52,13 @@ export async function render(el) {
   });
 }
 
+// Cor ou tamanho repetido na grade (só acontece em cortes importados da planilha): a cliente precisa verificar
+function repetidos(c) {
+  const rep = (lista, k) => [...new Set(lista.map(x => x[k]).filter((v, i, a) => a.indexOf(v) !== i))];
+  const r = [...rep(c.cores || [], 'cor').map(x => 'cor ' + x), ...rep(c.tamanhos || [], 'tamanho').map(x => 'tamanho ' + x)];
+  return r.length ? `<div class="aviso-box" style="margin-top:6px">⚠️ <b>Variação duplicada na grade:</b> ${h(r.join(', '))} aparece mais de uma vez. Verifique e corrija em "Editar" antes de cortar.</div>` : '';
+}
+
 function cartao(c, pode, sup) {
   const cores = (c.cores || []).map(x => `${h(x.cor)} <b>${x.folhas}</b>`).join(' · ');
   const tams = (c.tamanhos || []).map(x => `${h(x.tamanho)} <b>${x.riscos}</b>`).join(' · ');
@@ -62,6 +69,7 @@ function cartao(c, pode, sup) {
     <div class="det" style="margin-top:8px">${chip(c.tipo_calandra, 'acento')}</div>
     <div class="det" style="margin-top:6px">Folhas: ${cores}</div>
     <div class="det">Riscos: ${tams}</div>
+    ${repetidos(c)}
     <div class="det">Previsto: <b>${num(c.total_pecas_previsto)}</b> peças</div>
     ${c.obs ? `<div class="det">Obs.: ${h(c.obs)}</div>` : ''}
     <div class="acoes" style="margin-top:10px">
@@ -142,6 +150,7 @@ function telaConfirmar(c, depois) {
   for (const cor of c.cores) for (const t of c.tamanhos) linhas.push({ cor, t });
   const corpo = `
     <p>Confira as folhas e os riscos reais antes de confirmar. Cada cor × tamanho vira um sublote; cada risco vira uma etiqueta.</p>
+    ${repetidos(c)}
     <div class="grade g2">
       <div><h3>Folhas por cor</h3>${c.cores.map(x => `<label class="campo">${h(x.cor)}<input type="number" min="1" step="1" data-cor="${x.posicao}" value="${x.folhas}"></label>`).join('')}</div>
       <div><h3>Riscos por tamanho</h3>${c.tamanhos.map(x => `<label class="campo">${h(x.tamanho)}<input type="number" min="1" step="1" data-tam="${x.posicao}" value="${x.riscos}"></label>`).join('')}</div>
