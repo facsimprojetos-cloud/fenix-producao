@@ -1,5 +1,5 @@
 import { db } from '../app.js';
-import { h, ler, data } from '../util.js';
+import { h, ler, data, toast } from '../util.js';
 
 // BI Produção | Fênix — mesma organização do antigo "BI FENIX" (Apps Script):
 //  Produção Externa (Aguardando retorno · Entregues/Histórico · Faltas e conferência) e Calandra.
@@ -10,6 +10,11 @@ let facData = [], calData = [];
 
 const fmt = (n) => (Number(n) || 0).toLocaleString('pt-BR', { maximumFractionDigits: 2 });
 const sum = (rows, k) => rows.reduce((a, r) => a + (Number(r[k]) || 0), 0);
+const ORDEM_GRADE = ['PP', 'P', 'M', 'G', 'GG', 'XG', 'G1', 'G2', 'G3', 'ÚNICO', '2 ANOS', '4 ANOS', '6 ANOS', '8 ANOS', '10 ANOS', '12 ANOS', 'ROLO COMPLETO'];
+const ordGrade = (a, b) => { const ia = ORDEM_GRADE.indexOf(a), ib = ORDEM_GRADE.indexOf(b);
+  if (ia >= 0 && ib >= 0) return ia - ib; if (ia >= 0) return -1; if (ib >= 0) return 1; return String(a).localeCompare(String(b), 'pt-BR', { numeric: true }); };
+const uniqueGrade = (arr) => [...new Set(arr.filter(Boolean))].sort(ordGrade);
+let listaExt = [], listaCal = [];   // o que está na tela (com filtros), para exportar
 const unique = (arr) => [...new Set(arr.filter(Boolean))].sort((a, b) => String(a).localeCompare(String(b), 'pt-BR', { numeric: true }));
 const cores = { orange: '#c2410c', emerald: '#047857', amber: '#b45309', rose: '#be123c' };
 const metric = (nome, valor, tom = 'orange') => `<div class="bi-card"><div class="bi-kpi-rot">${h(nome)}</div><div class="bi-kpi" style="color:${cores[tom]}">${fmt(valor)}</div></div>`;
@@ -57,17 +62,19 @@ export async function render(el) {
 }
 
 function sel(id, rotulo, valores, atual, vazio) {
-  return `<label class="campo">${rotulo}<select id="${id}"><option value="">${vazio}</option>${unique(valores).map(v => `<option ${v === atual ? 'selected' : ''}>${h(v)}</option>`).join('')}</select></label>`;
+  const lista = /grade/i.test(rotulo) ? uniqueGrade(valores) : unique(valores);
+  return `<label class="campo">${rotulo}<select id="${id}"><option value="">${vazio}</option>${lista.map(v => `<option ${v === atual ? 'selected' : ''}>${h(v)}</option>`).join('')}</select></label>`;
 }
 
 function desenhar(el) {
   el.innerHTML = `
     <div class="bi-topo"><div><h1>BI Produção | Fênix</h1><p>Facções, retornos parciais e Calandra</p></div>
-      <button class="btn peq" id="bi-reload">↻ Atualizar</button></div>
+      <div style="display:flex;gap:6px"><button class="btn peq" id="bi-excel">⬇ Excel</button><button class="btn peq" id="bi-reload">↻ Atualizar</button></div></div>
     <div class="abas"><button data-v="externa" class="${view === 'externa' ? 'ativo' : ''}">Produção Externa</button><button data-v="calandra" class="${view === 'calandra' ? 'ativo' : ''}">Calandra</button></div>
     <div id="bi-corpo"></div>`;
   el.querySelectorAll('[data-v]').forEach(b => b.onclick = () => { view = b.dataset.v; desenhar(el); });
   el.querySelector('#bi-reload').onclick = () => render(el);
+  el.querySelector('#bi-excel').onclick = (ev) => exportarExcel(ev.currentTarget);
   const corpo = el.querySelector('#bi-corpo');
   if (view === 'calandra') return desenharCalandra(corpo);
   desenharExterna(corpo);
@@ -115,6 +122,7 @@ function filtrar(corpo) {
     && (!f.cor || x.cor === f.cor) && (!f.grade || x.grade === f.grade) && (!f.conferencia || x.statusConferencia === f.conferencia)
     && (!pendingOnly || (!x.entregue && x.saldo > 0)) && (!lateOnly || (x.entregue ? x.situacaoPrazo === 'Entregue com atraso' : x.atrasado))
     && (!q || [x.lote, x.sublote, x.faccao, x.produto].join(' ').toLocaleLowerCase('pt-BR').includes(q)));
+  listaExt = rows;
   const k = corpo.querySelector('#bi-kpis');
   if (externalTab === 'entregues') k.innerHTML = metric('Registros entregues', rows.length, 'emerald') + metric('Peças enviadas', sum(rows, 'qtd')) + metric('Entregues com atraso', rows.filter(x => x.situacaoPrazo === 'Entregue com atraso').length, 'rose') + metric('Com diferenças para conferir', rows.filter(isIssue).length, 'amber');
   else if (externalTab === 'faltas') k.innerHTML = metric('Registros para conferir', rows.length, 'amber') + metric('Diferença entre partes', sum(rows, 'diferencaPartes'), 'rose') + metric('Registros sem conferência', sum(rows, 'pendentesConferencia'), 'amber') + metric('Entregues com saldo teórico', rows.filter(x => x.entregue && x.saldoTeorico > 0).length);
@@ -159,8 +167,49 @@ function desenharCalandra(corpo) {
 function filtrarCal(corpo) {
   const { cp, cc, cg } = filtrosCal, q = filtrosCal.cb.toLowerCase().trim();
   const rows = calData.filter(x => (!cp || x.produto === cp) && (!cc || x.cor === cc) && (!cg || x.grade === cg) && (!q || [x.lote, x.id, x.produto].join(' ').toLowerCase().includes(q)));
+  listaCal = rows;
   corpo.querySelector('#kcal').innerHTML = metric('Disponível', sum(rows, 'aguardando'), 'amber') + metric('Em operação', sum(rows, 'emProducao')) + metric('Realizado (dos itens ativos)', sum(rows, 'realizado'), 'emerald') + metric('Estoques ativos', rows.length);
   corpo.querySelector('#tcal').innerHTML = rows.map(x => `<tr><td class="forte">${h(x.lote)}<div class="muted" style="font-size:10px">${h(x.id)}</div></td><td>${h(x.produto)}</td><td>${h(x.cor)}</td><td>${h(x.grade)}</td><td>${h(x.tipo)}</td>
     <td class="n">${fmt(x.qtdTotal)}</td><td class="n forte" style="color:#b45309">${fmt(x.aguardando)}</td><td class="n forte" style="color:#c2410c">${fmt(x.emProducao)}</td><td class="n">${fmt(x.realizado)}</td></tr>`).join('')
     || '<tr><td colspan="9" class="vazio">Nenhum estoque ativo encontrado.</td></tr>';
+}
+
+// ---------- Exportar para Excel (a lista que está na tela, com os filtros aplicados) ----------
+const NOME_ABA = { aguardando: 'Aguardando retorno', entregues: 'Entregues', faltas: 'Faltas e conferência' };
+async function exportarExcel(botao) {
+  const txt = botao.textContent; botao.disabled = true; botao.textContent = 'Gerando…';
+  try {
+    const XLSX = await import('https://cdn.jsdelivr.net/npm/xlsx@0.18.5/+esm');
+    const wb = XLSX.utils.book_new();
+    const hoje = new Date().toLocaleDateString('pt-BR').replace(/\//g, '-');
+    let arquivo;
+    if (view === 'calandra') {
+      const linhas = listaCal.map(x => ({ 'Lote / Estoque': x.lote, 'Código': x.id, 'Produto': x.produto, 'Cor': x.cor, 'Grade': x.grade, 'Tipo': x.tipo,
+        'Qtd.': x.qtdTotal, 'Disponível': x.aguardando, 'Em operação': x.emProducao, 'Realizado': x.realizado }));
+      XLSX.utils.book_append_sheet(wb, folha(XLSX, linhas), 'Calandra');
+      arquivo = `BI Fenix - Calandra - ${hoje}.xlsx`;
+    } else {
+      const ordenada = [...listaExt].sort((a, b) => ordGrade(a.grade || 'ÚNICO', b.grade || 'ÚNICO') || String(a.sublote).localeCompare(String(b.sublote), 'pt-BR', { numeric: true }));
+      const linhas = ordenada.map(x => ({ 'Sublote': x.sublote, 'Lote': x.lote, 'Produto': x.produto, 'Cor': x.cor, 'Grade': x.grade || 'ÚNICO', 'Facção': x.faccao,
+        'Status Facção': x.status, 'Enviado': x.qtd, 'Retornado': x.retornado, 'Pendente': x.saldo, 'Data de envio': x.envio, 'Previsão': x.previsao,
+        'Prazo': x.situacaoPrazo, 'Entregue em': x.dataEntrega || '', 'Conferência': x.statusConferencia, 'Retornos sem conferência': x.pendentesConferencia,
+        'Diferença entre partes': x.diferencaPartes, 'Nº de retornos': x.parcialCount, 'Observações de conferência': x.observacoesConferencia.join('; ') }));
+      XLSX.utils.book_append_sheet(wb, folha(XLSX, linhas), NOME_ABA[externalTab].slice(0, 31));
+      const det = [];
+      ordenada.forEach(x => x.detalhesRetorno.forEach(r => det.push({ 'Sublote': x.sublote, 'Produto': x.produto, 'Cor': x.cor, 'Grade': x.grade || 'ÚNICO', 'Facção': x.faccao,
+        'Data do retorno': r.data, 'Parte de cima': r.cima, 'Parte de baixo': r.baixo, 'Conferência': r.conferencia })));
+      if (det.length) XLSX.utils.book_append_sheet(wb, folha(XLSX, det), 'Retornos parciais');
+      arquivo = `BI Fenix - ${NOME_ABA[externalTab]} - ${hoje}.xlsx`;
+    }
+    XLSX.writeFile(wb, arquivo);
+  } catch (e) {
+    console.error(e); toast('Não foi possível gerar o Excel: ' + (e.message || e), 'erro');
+  } finally { botao.disabled = false; botao.textContent = txt; }
+}
+function folha(XLSX, linhas) {
+  const ws = XLSX.utils.json_to_sheet(linhas.length ? linhas : [{ 'Sem registros': 'Nenhum registro para os filtros selecionados' }]);
+  const cab = Object.keys(linhas[0] || { x: 1 });
+  ws['!cols'] = cab.map(k => ({ wch: Math.min(45, Math.max(k.length, ...linhas.map(l => String(l[k] ?? '').length)) + 2) }));
+  ws['!autofilter'] = { ref: ws['!ref'] };
+  return ws;
 }
