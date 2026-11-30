@@ -39,4 +39,4 @@ js/romaneio.js      impressão do romaneio
 js/telas/*.js       uma tela por arquivo
 ```
 
-As regras de negócio ficam no banco (funções `yazfit.*`); o front só chama essas funções e lê as views `v_*`.
+As regras de negócio ficam no banco (funções `fenix.*`); o front só chama essas funções e lê as views `v_*`.
