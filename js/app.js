@@ -1,7 +1,7 @@
 import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm';
 import { SUPABASE_URL, SUPABASE_KEY, SCHEMA, EMPRESA } from './config.js';
 // Versão publicada: muda a cada atualização para o navegador não usar telas antigas do cache
-const VERSAO = '202611240930'; // atualizar a cada publicação
+const VERSAO = '202611301510'; // atualizar a cada publicação
 import { h, toast, modal } from './util.js';
 
 // Chegou pelo link de "Esqueci minha senha" do e-mail?
@@ -12,14 +12,14 @@ export const db = createClient(SUPABASE_URL, SUPABASE_KEY, {
   auth: { persistSession: true, autoRefreshToken: true }
 });
 
-export const ctx = { usuario: null, perfis: [], nome: '', email: '' };
+export const ctx = { usuario: null, perfis: [], nome: '', email: '', telas: null };
 
 export function tem(perfil) {
   return ctx.perfis.includes('admin') || ctx.perfis.includes(perfil);
 }
 
 // ---------- Menu / rotas ----------
-const ROTAS = [
+export const ROTAS = [
   { grupo: 'Início' },
   { hash: '#/painel', nome: 'Painel', ico: '📊', modulo: 'painel' },
   { hash: '#/bi', nome: 'BI Produção', ico: '📈', modulo: 'bi' },
@@ -37,6 +37,14 @@ const ROTAS = [
   { hash: '#/usuarios', nome: 'Usuários', ico: '👥', modulo: 'usuarios', perfil: 'admin' },
 ];
 
+// Tela visível para o usuário: respeita o perfil exigido e a lista de telas marcada no cadastro (vazia = todas).
+export function podeVer(r) {
+  if (!r.hash) return false;
+  if (r.perfil && !tem(r.perfil)) return false;
+  if (ctx.perfis.includes('admin') && r.modulo === 'usuarios') return true;
+  return !ctx.telas || !ctx.telas.length || ctx.telas.includes(r.modulo);
+}
+
 const cacheModulos = {};
 async function carregarModulo(nome) {
   if (!cacheModulos[nome]) cacheModulos[nome] = await import(`./telas/${nome}.js?v=${VERSAO}`);
@@ -45,7 +53,15 @@ async function carregarModulo(nome) {
 
 function montarLayout() {
   const app = document.getElementById('app');
-  const itens = ROTAS.filter(r => !r.perfil || tem(r.perfil)).map(r => r.grupo
+  // mostra o título do grupo só se alguma tela dele estiver visível
+  const vis = []; let grupo = null;
+  for (const r of ROTAS) {
+    if (r.grupo) { grupo = r; continue; }
+    if (!podeVer(r)) continue;
+    if (grupo) { vis.push(grupo); grupo = null; }
+    vis.push(r);
+  }
+  const itens = vis.map(r => r.grupo
     ? `<div class="grupo">${h(r.grupo)}</div>`
     : `<a href="${r.hash}" data-hash="${r.hash}"><span class="ico">${r.ico}</span>${h(r.nome)}</a>`).join('');
   app.innerHTML = `
@@ -82,10 +98,12 @@ function montarLayout() {
 let navSeq = 0;
 async function navegar() {
   const hash = location.hash || '#/painel';
-  const rota = ROTAS.find(r => r.hash && hash.startsWith(r.hash)) || ROTAS[1];
+  const visiveis = ROTAS.filter(podeVer);
+  let rota = ROTAS.find(r => r.hash && hash.startsWith(r.hash));
+  if (!rota || !podeVer(rota)) rota = visiveis[0];
+  if (!rota) { document.getElementById('conteudo').innerHTML = '<div class="card">Nenhuma tela liberada para o seu usuário. Fale com o administrador.</div>'; return; }
   document.querySelectorAll('.menu a').forEach(a => a.classList.toggle('ativo', a.dataset.hash === rota.hash));
   const el = document.getElementById('conteudo');
-  if (rota.perfil && !tem(rota.perfil)) { el.innerHTML = '<div class="card">Acesso restrito.</div>'; return; }
   const seq = ++navSeq;
   el.innerHTML = '<div class="vazio"><div class="spinner" style="margin:auto"></div></div>';
   try {
@@ -255,7 +273,7 @@ async function iniciarSessao() {
   }
   if (!status.usuario || !status.usuario.ativo) return telaSemAcesso(status, session.user.email);
   ctx.usuario = session.user; ctx.email = session.user.email;
-  ctx.nome = status.usuario.nome; ctx.perfis = status.usuario.perfis || [];
+  ctx.nome = status.usuario.nome; ctx.perfis = status.usuario.perfis || []; ctx.telas = status.usuario.telas || null;
   montarLayout();
   window.addEventListener('hashchange', navegar);
   navegar();
