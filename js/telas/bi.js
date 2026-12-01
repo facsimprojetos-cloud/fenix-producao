@@ -29,25 +29,43 @@ async function lerTudo(montar) {
 async function carregar() {
   const [envios, retornos, cal] = await Promise.all([
     lerTudo(() => db.from('v_envios').select('*').order('data_envio')),
-    lerTudo(() => db.from('v_retornos').select('envio_id,data_retorno,data_conferencia,ret_cima,ret_baixo,obs').order('data_retorno')),
+    lerTudo(() => db.from('v_retornos').select('envio_id,data_retorno,data_conferencia,ret_cima,ret_baixo,obs,pendencia').order('data_retorno')),
     lerTudo(() => db.from('v_calandra_estoque').select('*').eq('status', 'Ativo')),
   ]);
   const porEnvio = new Map();
   retornos.forEach(r => { if (!porEnvio.has(r.envio_id)) porEnvio.set(r.envio_id, []); porEnvio.get(r.envio_id).push(r); });
+  // Mesmas regras do BI FENIX (Apps Script): retornado = pares completos (mín. cima/baixo), limitado ao enviado;
+  // saldo = enviado − retornado; "a conferir" = retorno sem quantidade; prazo pela previsão x data de entrega.
+  const dia = (v) => { if (!v) return 0; const d = new Date(String(v).slice(0, 10) + 'T00:00:00'); return isNaN(d) ? 0 : d.getTime(); };
+  const hoje0 = (() => { const d = new Date(); d.setHours(0, 0, 0, 0); return d.getTime(); })();
   facData = envios.map(e => {
     const rs = porEnvio.get(e.id) || [];
-    const conj = e.valor_cima != null && e.valor_baixo != null;
-    const semConf = rs.filter(r => !r.data_conferencia).length;
+    const temC = e.valor_cima != null, temB = e.valor_baixo != null;
+    const cima = rs.reduce((t, r) => t + Math.max(0, r.ret_cima || 0), 0), baixo = rs.reduce((t, r) => t + Math.max(0, r.ret_baixo || 0), 0);
+    const vistoC = temC && rs.some(r => (r.ret_cima || 0) > 0), vistoB = temB && rs.some(r => (r.ret_baixo || 0) > 0);
+    const ret = vistoC && vistoB ? Math.min(cima, baixo) : vistoC ? cima : vistoB ? baixo : 0;
+    const saldo = Math.max(0, e.qtd - ret);
+    const semConf = rs.filter(r => !(r.ret_cima > 0) && !(r.ret_baixo > 0)).length;
     const entregue = !!e.data_retorno;
+    const datasRet = rs.map(r => r.data_conferencia || r.data_retorno).filter(Boolean).sort().reverse();
+    const dataEntrega = e.data_retorno || datasRet[0] || '';
+    const prev = dia(e.previsao), ref = entregue ? dia(dataEntrega) : hoje0;
+    let situacaoPrazo = 'Sem data para apurar', dias = 0;
+    if (prev && ref) { dias = Math.max(0, Math.round((ref - prev) / 86400000)); situacaoPrazo = entregue ? (dias > 0 ? 'Entregue com atraso' : 'Entregue no prazo') : (dias > 0 ? 'Atrasado' : 'No prazo'); }
+    const difPartes = vistoC && vistoB ? Math.abs(cima - baixo) : 0;
+    const obsConf = [];
+    if (difPartes > 0) obsConf.push('Diferença de ' + difPartes + ' entre parte de cima e parte de baixo');
+    if (semConf) obsConf.push(semConf + ' registro(s) sem quantidades conferidas');
+    if (rs.some(r => r.pendencia)) obsConf.push('Há pendências de revisão no Retorno Parcial');
     return {
       id: e.id, lote: e.lote, sublote: e.sublote, produto: e.produto, cor: e.cor || '', grade: e.tamanho || '', faccao: e.faccao,
-      qtd: e.qtd, retornado: e.retornado, saldo: entregue ? 0 : e.saldo, saldoTeorico: e.saldo, status: e.status,
-      entregue, dataEntrega: data(e.data_retorno), envio: data(e.data_envio), previsao: data(e.previsao),
-      situacaoPrazo: e.atraso, atrasado: !entregue && e.atraso === 'Atrasado',
-      diferencaPartes: conj ? Math.abs((e.ret_cima || 0) - (e.ret_baixo || 0)) : 0,
+      qtd: e.qtd, retornado: Math.min(e.qtd, ret), saldo, saldoTeorico: saldo, status: e.status,
+      entregue, dataEntrega: data(dataEntrega), envio: data(e.data_envio), previsao: data(e.previsao),
+      situacaoPrazo, diasAtraso: dias, atrasado: !entregue && dias > 0 && !!prev,
+      diferencaPartes: difPartes, retornoCima: cima, retornoBaixo: baixo,
       pendentesConferencia: semConf, parcialCount: rs.length,
-      statusConferencia: !rs.length ? 'Sem registro de retorno' : semConf ? 'Retorno a conferir' : e.retornado >= e.qtd ? 'Retorno total' : 'Retorno parcial',
-      observacoesConferencia: rs.map(r => r.obs).filter(Boolean),
+      statusConferencia: !rs.length ? 'Sem registro de retorno' : semConf ? 'Retorno a conferir' : saldo === 0 ? 'Retorno total' : 'Retorno parcial',
+      observacoesConferencia: obsConf,
       detalhesRetorno: rs.map(r => ({ data: data(r.data_retorno), cima: r.ret_cima, baixo: r.ret_baixo, conferencia: data(r.data_conferencia) || '-' })),
     };
   });

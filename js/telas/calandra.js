@@ -45,9 +45,9 @@ export async function render(el) {
       <tbody>${linhas.map(o => `<tr>
         <td>${chip(o.status, o.status === 'Concluído' ? 'ok' : o.status === 'Cancelado' ? 'erro' : 'info')}</td>
         <td class="forte">${h(o.estoque)}</td><td>${h(o.descricao)}</td><td class="n">${num(o.qtd)}</td><td>${h(o.operador || '')}</td>
-        <td>${dataHora(o.inicio)}</td><td>${dataHora(o.fim)}</td><td>${h(o.lote_operacional || '')}</td>
+        <td>${dataHora(o.inicio)}</td><td>${dataHora(o.fim)}</td><td>${h(o.lote_operacional || '')}${o.legado ? ' <span class="peq muted">(AppSheet)</span>' : ''}</td>
         ${pode || sup ? `<td><div class="acoes">${pode && o.status === 'Em Produção' ? `<button class="btn pri peq" data-fim="${o.id}">■ Concluir</button><button class="btn peq perigo" data-cancel="${o.id}">Cancelar</button>` : ''}
-          ${sup ? `<button class="btn peq" data-edop="${o.id}">Editar</button><button class="btn peq perigo" data-exop="${o.id}">🗑</button>` : ''}</div></td>` : ''}
+          ${sup && !o.legado ? `<button class="btn peq" data-edop="${o.id}">Editar</button><button class="btn peq perigo" data-exop="${o.id}">🗑</button>` : ''}</div></td>` : ''}
       </tr>`).join('') || '<tr><td colspan="9" class="vazio">Nenhuma operação.</td></tr>'}</tbody></table></div>`;
     lista.querySelectorAll('[data-fim]').forEach(b => b.onclick = async () => {
       const o = ops.find(x => x.id === b.dataset.fim);
