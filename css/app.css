@@ -183,3 +183,15 @@ td.ret,th.ret{background:#fff1e6} th.ret{background:#fdba74;color:#7c2d12}
 .bi-nums{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;text-align:center;background:#fafaf9;border-radius:10px;padding:6px}
 .bi-nums small{display:block;color:#78716c;font-size:.7rem}.bi-nums b{font-size:1.15rem}
 .aviso-box{background:#fffbeb;border:1px solid #fde68a;border-radius:8px;padding:4px 6px;margin-top:4px}
+
+/* BI em modo apresentação: sem menu, tela inteira, números maiores */
+body.modo-apresentacao .lateral,body.modo-apresentacao .topo-mobile{display:none!important}
+body.modo-apresentacao .layout{display:block}
+body.modo-apresentacao .conteudo{padding:14px 22px 30px;max-width:none}
+body.modo-apresentacao .bi-topo{padding:16px 22px}
+body.modo-apresentacao .bi-topo h1{font-size:1.8rem}
+body.modo-apresentacao .bi-kpis{grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:14px}
+body.modo-apresentacao .bi-kpi{font-size:2.3rem}
+body.modo-apresentacao .bi-kpi-rot{font-size:.8rem}
+body.modo-apresentacao .bi-grid{grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:14px}
+body.modo-apresentacao .bi-nums b{font-size:1.35rem}

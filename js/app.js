@@ -1,7 +1,7 @@
 import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm';
 import { SUPABASE_URL, SUPABASE_KEY, SCHEMA, EMPRESA } from './config.js';
 // Versão publicada: muda a cada atualização para o navegador não usar telas antigas do cache
-const VERSAO = '202611302150'; // atualizar a cada publicação
+const VERSAO = '202612010830'; // atualizar a cada publicação
 import { h, toast, modal } from './util.js';
 
 // Chegou pelo link de "Esqueci minha senha" do e-mail?
@@ -98,6 +98,7 @@ function montarLayout() {
 let navSeq = 0;
 async function navegar() {
   const hash = location.hash || '#/painel';
+  document.body.classList.toggle('modo-apresentacao', hash.startsWith('#/bi-apresentacao'));
   const visiveis = ROTAS.filter(podeVer);
   let rota = ROTAS.find(r => r.hash && hash.startsWith(r.hash));
   if (!rota || !podeVer(rota)) rota = visiveis[0];

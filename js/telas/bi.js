@@ -73,7 +73,14 @@ async function carregar() {
     qtdTotal: c.qtd, aguardando: c.saldo, emProducao: c.em_operacao, realizado: c.realizado }));
 }
 
+const apres = () => location.hash.startsWith('#/bi-apresentacao');
+let timerApres = null;
+
 export async function render(el) {
+  // Na apresentação, atualiza sozinho a cada 5 minutos (para deixar numa TV).
+  clearInterval(timerApres);
+  if (apres()) timerApres = setInterval(() => { if (!location.hash.startsWith('#/bi-apresentacao')) return clearInterval(timerApres); if (document.getElementById('conteudo')?.contains(el)) render(el); }, 5 * 60 * 1000);
+
   el.innerHTML = '<div class="carregando-tela"><div class="spinner"></div><p>Carregando dados…</p></div>';
   await carregar();
   desenhar(el);
@@ -87,11 +94,20 @@ function sel(id, rotulo, valores, atual, vazio) {
 function desenhar(el) {
   el.innerHTML = `
     <div class="bi-topo"><div><h1>BI Produção | Fênix</h1><p>Facções, retornos parciais e Calandra</p></div>
-      <div style="display:flex;gap:6px"><button class="btn peq" id="bi-excel">⬇ Excel</button><button class="btn peq" id="bi-reload">↻ Atualizar</button></div></div>
+      <div style="display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end">${apres()
+        ? '<button class="btn peq" id="bi-cheia">⛶ Tela cheia</button><button class="btn peq" id="bi-sair">✕ Sair da apresentação</button>'
+        : '<button class="btn peq" id="bi-apres">🖥 Modo apresentação</button>'}<button class="btn peq" id="bi-excel">⬇ Excel</button><button class="btn peq" id="bi-reload">↻ Atualizar</button></div></div>
     <div class="abas"><button data-v="externa" class="${view === 'externa' ? 'ativo' : ''}">Produção Externa</button><button data-v="calandra" class="${view === 'calandra' ? 'ativo' : ''}">Calandra</button></div>
     <div id="bi-corpo"></div>`;
   el.querySelectorAll('[data-v]').forEach(b => b.onclick = () => { view = b.dataset.v; desenhar(el); });
   el.querySelector('#bi-reload').onclick = () => render(el);
+  // Modo apresentação: abre o BI numa aba própria, sem o menu lateral, ocupando a tela toda.
+  const bAp = el.querySelector('#bi-apres');
+  if (bAp) bAp.onclick = () => window.open(location.pathname + '#/bi-apresentacao', '_blank');
+  const bCh = el.querySelector('#bi-cheia');
+  if (bCh) bCh.onclick = () => document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen?.().catch(() => {});
+  const bSa = el.querySelector('#bi-sair');
+  if (bSa) bSa.onclick = () => { if (document.fullscreenElement) document.exitFullscreen(); location.hash = '#/bi'; };
   el.querySelector('#bi-excel').onclick = (ev) => exportarExcel(ev.currentTarget);
   const corpo = el.querySelector('#bi-corpo');
   if (view === 'calandra') return desenharCalandra(corpo);
