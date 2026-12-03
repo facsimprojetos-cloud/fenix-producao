@@ -91,13 +91,16 @@ export async function render(el) {
 
     ${pode && fFac ? `<div class="card" style="margin-top:12px;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px">
       <div>Selecionados: <b id="qs">${marcados.size}</b> · Total bruto: <b id="ts">${moeda(total())}</b></div>
-      <button class="btn acento" id="pagar" ${marcados.size ? '' : 'disabled'}>Registrar pagamento</button></div>` : ''}`;
+      <div style="display:flex;gap:8px;flex-wrap:wrap">
+        <button class="btn" id="voltar" ${marcados.size ? '' : 'disabled'} title="Tira o retorno do financeiro e o lote volta a ficar pendente na Gestão de Facção">↩ Voltar para Gestão de Facção</button>
+        <button class="btn acento" id="pagar" ${marcados.size ? '' : 'disabled'}>Registrar pagamento</button></div></div>` : ''}`;
 
   alvo.querySelectorAll('[data-fac]').forEach(b => b.onclick = () => { fFac = b.dataset.fac === fFac ? '' : b.dataset.fac; marcados.clear(); render(el); });
   const atualizar = () => {
     if (!alvo.querySelector('#qs')) return;
     alvo.querySelector('#qs').textContent = marcados.size; alvo.querySelector('#ts').textContent = moeda(total());
     alvo.querySelector('#pagar').disabled = !marcados.size;
+    alvo.querySelector('#voltar').disabled = !marcados.size;
   };
   alvo.querySelectorAll('[data-m]').forEach(cb => cb.onchange = () => { cb.checked ? marcados.add(cb.dataset.m) : marcados.delete(cb.dataset.m); atualizar(); });
   alvo.querySelector('[data-todos]')?.addEventListener('change', (t) => {
@@ -105,6 +108,15 @@ export async function render(el) {
     atualizar();
   });
   alvo.querySelectorAll('[data-ign]').forEach(b => b.onclick = () => ignorar(rets.find(r => r.id === b.dataset.ign), () => render(el)));
+  alvo.querySelector('#voltar')?.addEventListener('click', async () => {
+    const sel = rets.filter(x => marcados.has(x.id));
+    const motivo = await pedirTexto('Voltar para Gestão de Facção',
+      `Voltar <b>${sel.length}</b> lote(s) de <b>${h(sel[0].faccao)}</b> para a Gestão de Facção?<br><span class="peq">${sel.map(r => `${h(r.lote)} ${h(r.cor || '')}/${h(r.tamanho || '')}`).join(' · ')}</span><br><br>O retorno sai do financeiro e o lote volta a ficar pendente para ser conferido de novo. Se tinha conserto ligado, ele também é apagado.`,
+      { botao: 'Voltar para Gestão de Facção', minimo: 3 });
+    if (!motivo) return;
+    const n = await chamar(db, 'voltar_para_faccao', { p_retorno_ids: sel.map(r => r.id), p_motivo: motivo });
+    if (n) { toast(`${n} lote(s) voltaram para a Gestão de Facção.`, 'ok'); marcados.clear(); render(el); }
+  });
   alvo.querySelector('#pagar')?.addEventListener('click', () => {
     const sel = rets.filter(x => marcados.has(x.id));
     pagar(sel, +fFac, sel[0].faccao, () => { marcados.clear(); render(el); });
