@@ -1,8 +1,9 @@
 import { db, ctx } from '../app.js';
 import { h, num, moeda, data, ler, hojeISO } from '../util.js';
 
-let periodo = 'semana';
+let periodo = 'mes';
 let deCustom = '', ateCustom = '';
+let mesEsc = '', diaEsc = '';
 
 // Datas em AAAA-MM-DD no fuso de São Paulo
 function iso(d) { return d.toLocaleDateString('en-CA', { timeZone: 'America/Sao_Paulo' }); }
@@ -18,11 +19,25 @@ function intervalo() {
     const fim = iso(new Date(a, m, 0, 12));
     return [`${a}-${String(m).padStart(2, '0')}-01`, fim, 'Este mês'];
   }
+  if (periodo === 'mesesc') {
+    const ym = mesEsc || hoje.slice(0, 7); const [a, m] = ym.split('-').map(Number);
+    const nomeMes = new Date(a, m - 1, 15).toLocaleDateString('pt-BR', { month: 'long', year: 'numeric' });
+    return [`${ym}-01`, iso(new Date(a, m, 0, 12)), nomeMes.charAt(0).toUpperCase() + nomeMes.slice(1)];
+  }
+  if (periodo === 'dia') { const d = diaEsc || hoje; return [d, d, 'Dia']; }
   return [deCustom || hoje, ateCustom || deCustom || hoje, 'Período'];
 }
 const dentro = (d, [a, b]) => d && d >= a && d <= b;
 
 export async function render(el) {
+  const per = intervalo();
+  const [ini, fim, rotulo] = per;
+  const tsIni = ini + 'T00:00:00-03:00', tsFim = somaDias(fim, 1) + 'T00:00:00-03:00';
+  const [cortados, voltaram, calOps] = await Promise.all([
+    ler(db.from('sublotes').select('qtd_cortada, cortes!inner(cortado_em)').gte('cortes.cortado_em', tsIni).lt('cortes.cortado_em', tsFim)),
+    ler(db.from('v_retornos').select('ret_cima,ret_baixo,def_cima,def_baixo,valor_cima,valor_baixo,situacao').gte('data_retorno', ini).lte('data_retorno', fim)),
+    ler(db.from('calandra_operacoes').select('qtd').eq('status', 'Concluído').eq('legado', false).gte('fim', tsIni).lt('fim', tsFim)),
+  ]);
   const [cortes, sublotes, envios, retornos, estoque, fechamentos] = await Promise.all([
     ler(db.from('cortes').select('status')),
     ler(db.from('v_sublotes').select('qtd_saldo,disponivel_envio').gt('qtd_saldo', 0)),
@@ -38,9 +53,14 @@ export async function render(el) {
   const aPagar = retornos.filter(r => r.situacao === 'ABERTO');
   const aConferir = retornos.filter(r => !r.data_conferencia && !['PAGO', 'IGNORADO'].includes(r.situacao));
 
-  // ---- período financeiro ----
-  const per = intervalo();
-  const [ini, fim, rotulo] = per;
+  // ---- produção no período ----
+  const pecas = (r) => { const c = r.valor_cima != null, b = r.valor_baixo != null; return c && b ? Math.min(r.ret_cima, r.ret_baixo) : c ? r.ret_cima : r.ret_baixo; };
+  const defeitos = (r) => { const c = r.valor_cima != null, b = r.valor_baixo != null; return c && b ? Math.max(r.def_cima, r.def_baixo) : c ? r.def_cima : r.def_baixo; };
+  const vValidos = voltaram.filter(r => r.situacao !== 'IGNORADO');
+  const pecasFeitas = vValidos.reduce((a, r) => a + (pecas(r) || 0), 0);
+  const pecasDef = vValidos.reduce((a, r) => a + (defeitos(r) || 0), 0);
+  const pecasCortadas = cortados.reduce((a, s) => a + (s.qtd_cortada || 0), 0);
+  const pecasCal = calOps.reduce((a, o) => a + (o.qtd || 0), 0);
   const previstoNoPeriodo = envios.filter(e => dentro(e.previsao, per));
   const vencidoAntes = envios.filter(e => e.previsao < ini);
   const valorEnvio = (e) => e.saldo * Number(e.valor_unit || 0);
@@ -62,6 +82,25 @@ export async function render(el) {
 
   el.innerHTML = `
     <div class="cab"><div><h1>Olá, ${h(ctx.nome.split(' ')[0])}</h1><p>Resumo da produção agora.</p></div></div>
+    <div class="card" style="margin-bottom:16px">
+      <div class="cab" style="margin:0 0 6px"><h2 style="margin:0">Período</h2>
+        <div class="abas" style="margin:0">
+          ${[['semana', 'Esta semana'], ['proxima', 'Próxima semana'], ['mes', 'Este mês'], ['mesesc', 'Escolher mês'], ['dia', 'Escolher dia'], ['custom', 'Escolher período']]
+            .map(([k, r]) => `<button data-p="${k}" class="${periodo === k ? 'ativo' : ''}">${r}</button>`).join('')}
+        </div></div>
+      ${periodo === 'mesesc' ? `<div class="filtros"><label class="campo">Mês<input type="month" id="mesesc" value="${ini.slice(0, 7)}"></label></div>` : ''}
+      ${periodo === 'dia' ? `<div class="filtros"><label class="campo">Dia<input type="date" id="diaesc" value="${ini}"></label></div>` : ''}
+      ${periodo === 'custom' ? `<div class="filtros"><label class="campo">De<input type="date" id="de" value="${ini}"></label>
+        <label class="campo">Até<input type="date" id="ate" value="${fim}"></label></div>` : ''}
+      <p class="muted peq" style="margin:0 0 10px">${h(rotulo)}: ${ini === fim ? data(ini) : `${data(ini)} a ${data(fim)}`} · vale para "Peças feitas" e para o Financeiro</p>
+      <h3 style="margin:0 0 8px">Peças feitas no período</h3>
+      <div class="grade g4">
+        <a class="kpi ok" href="#/bi"><div class="rot">Peças prontas (voltaram das facções)</div><div class="val">${num(pecasFeitas)}</div><div class="peq muted">${num(vValidos.length)} retorno(s) · ${num(pecasDef)} com defeito</div></a>
+        <a class="kpi" href="#/corte"><div class="rot">Peças cortadas</div><div class="val">${num(pecasCortadas)}</div><div class="peq muted">cortes confirmados no período</div></a>
+        <a class="kpi" href="#/calandra"><div class="rot">Peças feitas na calandra</div><div class="val">${num(pecasCal)}</div><div class="peq muted">operações concluídas</div></a>
+        <a class="kpi" href="#/bi"><div class="rot">Peças prontas sem defeito</div><div class="val">${num(Math.max(0, pecasFeitas - pecasDef))}</div><div class="peq muted">prontas − defeito</div></a>
+      </div>
+    </div>
     <h2>Separação</h2>
     <div class="grade g4" style="margin-bottom:18px">
       <a class="kpi" href="#/corte"><div class="rot">Liberados p/ cortar</div><div class="val">${num(c('Liberado para Corte'))}</div></a>
@@ -77,14 +116,8 @@ export async function render(el) {
       <a class="kpi erro" href="#/faccao"><div class="rot">Peças atrasadas</div><div class="val">${num(soma(atrasados, e => e.saldo))}</div><div class="peq muted">em ${num(atrasados.length)} envio(s)</div></a>
     </div>
 
-    <div class="cab" style="margin-top:6px"><h2 style="margin:0">Financeiro</h2>
-      <div class="abas" style="margin:0">
-        ${[['semana', 'Esta semana'], ['proxima', 'Próxima semana'], ['mes', 'Este mês'], ['custom', 'Escolher período']]
-          .map(([k, r]) => `<button data-p="${k}" class="${periodo === k ? 'ativo' : ''}">${r}</button>`).join('')}
-      </div></div>
-    ${periodo === 'custom' ? `<div class="filtros"><label class="campo">De<input type="date" id="de" value="${ini}"></label>
-      <label class="campo">Até<input type="date" id="ate" value="${fim}"></label></div>` : ''}
-    <p class="muted peq" style="margin-top:0">${h(rotulo)}: ${data(ini)} a ${data(fim)}</p>
+    <div class="cab" style="margin-top:6px"><h2 style="margin:0">Financeiro</h2></div>
+    <p class="muted peq" style="margin-top:0">${h(rotulo)}: ${ini === fim ? data(ini) : `${data(ini)} a ${data(fim)}`}</p>
     <div class="grade g4" style="margin-bottom:12px">
       <a class="kpi ok" href="#/fechamento"><div class="rot">A pagar hoje (conferido)</div><div class="val" style="font-size:1.4rem">${moeda(soma(aPagar, r => Number(r.valor_a_pagar)) + soma(consAPagar, c => Number(c.valor)))}</div>
         <div class="peq muted">${num(aPagar.length)} retorno(s) · ${num(consAPagar.length)} conserto(s) · ${num(aConferir.length)} a conferir</div></a>
@@ -105,4 +138,6 @@ export async function render(el) {
   el.querySelectorAll('[data-p]').forEach(b => b.onclick = () => { periodo = b.dataset.p; render(el); });
   el.querySelector('#de')?.addEventListener('change', (e) => { deCustom = e.target.value; render(el); });
   el.querySelector('#ate')?.addEventListener('change', (e) => { ateCustom = e.target.value; render(el); });
+  el.querySelector('#mesesc')?.addEventListener('change', (e) => { mesEsc = e.target.value; render(el); });
+  el.querySelector('#diaesc')?.addEventListener('change', (e) => { diaEsc = e.target.value; render(el); });
 }
