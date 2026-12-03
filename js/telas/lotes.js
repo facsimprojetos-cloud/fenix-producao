@@ -1,4 +1,5 @@
 import { db, tem } from '../app.js';
+import { retirarDoEstoque, podeBaixar } from '../baixa-insumos.js';
 import { PREVISAO_DIAS } from '../config.js';
 import { h, num, moeda, chip, modal, chamar, ler, cadastros, opcoes, toast, token, hojeISO, confirmar, pedirTexto } from '../util.js';
 import { imprimirRomaneio } from '../romaneio.js';
@@ -135,6 +136,7 @@ async function telaEnvio(itens, depois) {
         toast(r.ja_processado ? 'Envio já havia sido registrado.' : `Enviado: ${num(r.qtd_total)} peças (${moeda(r.valor_total)}).`, 'ok');
         depois();
         if (await confirmar('Romaneio', 'Imprimir o romaneio deste envio?', 'Imprimir')) imprimirRomaneio(r.remessa_id);
+        if (!r.ja_processado && podeBaixar('faccao')) retirarDoEstoque({ remessaId: r.remessa_id, titulo: `Retirar do estoque — envio para ${nomeFac}` });
       }
     }]
   });

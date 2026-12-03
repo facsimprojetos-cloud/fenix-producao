@@ -1,4 +1,5 @@
 import { db, tem } from '../app.js';
+import { retirarDoEstoque, podeBaixar } from '../baixa-insumos.js';
 import { h, num, moeda, data, dataHora, modal, chamar, ler, cadastros, opcoes, toast, pedirTexto } from '../util.js';
 import { imprimirRomaneio } from '../romaneio.js';
 
@@ -17,10 +18,11 @@ export async function render(el) {
       <tbody>${f.map(r => `<tr>
         <td class="forte">${h(r.numero)}</td><td>${dataHora(r.data_envio)}</td><td>${h(r.faccao)}</td><td class="peq">${h(r.lotes || '')}</td>
         <td class="n">${num(r.variacoes)}</td><td class="n">${num(r.qtd_total)}</td><td class="n">${moeda(r.valor_total)}</td><td>${data(r.previsao)}</td>
-        <td><div class="acoes"><button class="btn peq" data-imp="${r.id}">🖨️</button>${pode ? `<button class="btn peq" data-ed="${r.id}">Editar</button><button class="btn peq" data-troca="${r.id}">Trocar facção</button>` : ''}${sup ? `<button class="btn peq perigo" data-ex="${r.id}">🗑</button>` : ''}</div></td>
+        <td><div class="acoes"><button class="btn peq" data-imp="${r.id}">🖨️</button>${podeBaixar('faccao') ? `<button class="btn peq" data-ins="${r.id}" title="Retirar aviamentos e linhas do estoque">🧶 Insumos</button>` : ''}${pode ? `<button class="btn peq" data-ed="${r.id}">Editar</button><button class="btn peq" data-troca="${r.id}">Trocar facção</button>` : ''}${sup ? `<button class="btn peq perigo" data-ex="${r.id}">🗑</button>` : ''}</div></td>
       </tr>`).join('') || '<tr><td colspan="9" class="vazio">Nenhum romaneio.</td></tr>'}</tbody></table></div>`;
   el.querySelector('#b').onchange = (e) => { busca = e.target.value; render(el); };
   el.querySelectorAll('[data-imp]').forEach(b => b.onclick = () => imprimirRomaneio(b.dataset.imp));
+  el.querySelectorAll('[data-ins]').forEach(b => b.onclick = () => retirarDoEstoque({ remessaId: b.dataset.ins, titulo: `Retirar do estoque — romaneio ${lista.find(x => x.id === b.dataset.ins)?.numero ?? ''}` }));
   el.querySelectorAll('[data-ed]').forEach(b => b.onclick = () => {
     const r = lista.find(x => x.id === b.dataset.ed);
     modal({

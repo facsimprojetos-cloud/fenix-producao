@@ -1,4 +1,5 @@
 import { db, tem } from '../app.js';
+import { retirarDoEstoque, podeBaixar } from '../baixa-insumos.js';
 import { EMPRESA } from '../config.js';
 import { h, num, data, chip, modal, confirmar, chamar, ler, cadastros, opcoes, toast, imprimirEtiquetas, pedirTexto } from '../util.js';
 
@@ -31,6 +32,7 @@ export async function render(el) {
     if (b.dataset.acao === 'editar') formCorte(cad, c, () => render(el));
     if (b.dataset.acao === 'duplicar') formCorte(cad, { ...c, id: null }, () => render(el));
     if (b.dataset.acao === 'confirmar') telaConfirmar(c, () => render(el));
+    if (b.dataset.acao === 'estoque') retirarDoEstoque({ corteId: c.id, titulo: `Retirar do estoque — corte ${c.lote}` });
     if (b.dataset.acao === 'etiquetas') {
       const { data: r } = await db.from('cortes').select('etiquetas').eq('id', c.id).single();
       if (r?.etiquetas?.length) imprimirEtiquetas(r.etiquetas, EMPRESA, c.id.slice(0, 8)); else toast('Sem etiquetas salvas.', 'erro');
@@ -83,6 +85,7 @@ function cartao(c, pode, sup) {
       ${pode && c.status === 'Liberado para Corte' ? `<button class="btn pri peq" data-acao="confirmar" data-id="${c.id}">✂️ Cortar</button>` : ''}
       ${pode && aberto ? `<button class="btn peq" data-acao="editar" data-id="${c.id}">Editar</button>` : ''}
       ${c.status === 'Cortado' ? `<button class="btn peq" data-acao="etiquetas" data-id="${c.id}">🏷️ Etiquetas</button>` : ''}
+      ${c.status === 'Cortado' && podeBaixar('corte') ? `<button class="btn peq" data-acao="estoque" data-id="${c.id}">🧶 Retirar do estoque</button>` : ''}
       ${pode ? `<button class="btn peq" data-acao="duplicar" data-id="${c.id}">Duplicar</button>` : ''}
       ${pode && aberto ? `<button class="btn peq perigo" data-acao="cancelar" data-id="${c.id}">Cancelar</button>` : ''}
       ${sup && c.status === 'Cortado' ? `<button class="btn peq perigo" data-acao="estornar" data-id="${c.id}">↩ Estornar corte</button>` : ''}
@@ -188,6 +191,7 @@ function telaConfirmar(c, depois) {
         if (!r) return false;
         toast(r.mensagem, 'ok'); depois();
         if (r.etiquetas?.length && await confirmar('Etiquetas', `${r.etiquetas.length} etiquetas prontas. Imprimir agora?`, 'Imprimir')) imprimirEtiquetas(r.etiquetas, EMPRESA, c.id.slice(0, 8));
+        if (!r.ja_confirmado && podeBaixar('corte')) retirarDoEstoque({ corteId: c.id, titulo: `Retirar do estoque — corte ${c.lote}`, depois });
       }
     }]
   });
