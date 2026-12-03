@@ -1,7 +1,7 @@
 import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm';
 import { SUPABASE_URL, SUPABASE_KEY, SCHEMA, EMPRESA } from './config.js';
 // Versão publicada: muda a cada atualização para o navegador não usar telas antigas do cache
-const VERSAO = '202612030925'; // atualizar a cada publicação
+const VERSAO = '202612031000'; // atualizar a cada publicação
 import { h, toast, modal } from './util.js';
 
 // Chegou pelo link de "Esqueci minha senha" do e-mail?
@@ -28,6 +28,7 @@ export const ROTAS = [
   { hash: '#/lotes', nome: '2 - Lotes de Produção', ico: '📦', modulo: 'lotes' },
   { grupo: 'Produção' },
   { hash: '#/calandra', nome: 'Calandra', ico: '🔥', modulo: 'calandra' },
+  { hash: '#/estoque', nome: 'Estoque de insumos', ico: '🧶', modulo: 'estoque' },
   { hash: '#/faccao', nome: 'Gestão de Facção', ico: '🧵', modulo: 'faccao' },
   { hash: '#/remessas', nome: 'Romaneios', ico: '🧾', modulo: 'remessas' },
   { hash: '#/consertos', nome: 'Consertos', ico: '🛠️', modulo: 'consertos' },
