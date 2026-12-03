@@ -52,11 +52,18 @@ export async function render(el) {
   });
 }
 
-// Cor ou tamanho repetido na grade (só acontece em cortes importados da planilha): a cliente precisa verificar
+// Cor repetida é permitida (ex.: CREME 50 + CREME 50 = duas mesas, dois sublotes).
+// Tamanho repetido só acontece em cortes importados da planilha: a cliente precisa verificar.
 function repetidos(c) {
   const rep = (lista, k) => [...new Set(lista.map(x => x[k]).filter((v, i, a) => a.indexOf(v) !== i))];
-  const r = [...rep(c.cores || [], 'cor').map(x => 'cor ' + x), ...rep(c.tamanhos || [], 'tamanho').map(x => 'tamanho ' + x)];
+  const r = rep(c.tamanhos || [], 'tamanho').map(x => 'tamanho ' + x);
   return r.length ? `<div class="aviso-box" style="margin-top:6px">⚠️ <b>Variação duplicada na grade:</b> ${h(r.join(', '))} aparece mais de uma vez. Verifique e corrija em "Editar" antes de cortar.</div>` : '';
+}
+
+// Cor que aparece mais de uma vez na grade ganha número (CREME · 1, CREME · 2) para diferenciar as mesas
+function rotCor(c, x) {
+  const iguais = (c.cores || []).filter(y => y.cor === x.cor);
+  return iguais.length > 1 ? `${x.cor} · ${iguais.indexOf(x) + 1}` : x.cor;
 }
 
 function cartao(c, pode, sup) {
@@ -133,7 +140,7 @@ function formCorte(cad, c, depois) {
         const cores = [...m.querySelectorAll('#cores > div')].map(d => ({ cor_id: +d.querySelector('[name=cor]').value, folhas: +d.querySelector('[name=folhas]').value }));
         const tamanhos = [...m.querySelectorAll('#tams > div')].map(d => ({ tamanho_id: +d.querySelector('[name=tam]').value, riscos: +d.querySelector('[name=riscos]').value }));
         if (cores.some(x => !x.cor_id) || tamanhos.some(x => !x.tamanho_id)) { toast('Selecione todas as cores e tamanhos.', 'erro'); return false; }
-        if (new Set(cores.map(x => x.cor_id)).size !== cores.length || new Set(tamanhos.map(x => x.tamanho_id)).size !== tamanhos.length) { toast('Cor ou tamanho repetido.', 'erro'); return false; }
+        if (new Set(tamanhos.map(x => x.tamanho_id)).size !== tamanhos.length) { toast('Tamanho repetido na grade.', 'erro'); return false; }
         const produto = +f.produto.value, obs = f.obs.value || null;
         const r = editar
           ? await chamar(db, 'editar_corte', { p_corte_id: c.id, p_produto_id: produto, p_cores: cores, p_tamanhos: tamanhos, p_obs: obs })
@@ -152,7 +159,7 @@ function telaConfirmar(c, depois) {
     <p>Confira as folhas e os riscos reais antes de confirmar. Cada cor × tamanho vira um sublote; cada risco vira uma etiqueta.</p>
     ${repetidos(c)}
     <div class="grade g2">
-      <div><h3>Folhas por cor</h3>${c.cores.map(x => `<label class="campo">${h(x.cor)}<input type="number" min="1" step="1" data-cor="${x.posicao}" value="${x.folhas}"></label>`).join('')}</div>
+      <div><h3>Folhas por cor</h3>${c.cores.map(x => `<label class="campo">${h(rotCor(c, x))}<input type="number" min="1" step="1" data-cor="${x.posicao}" value="${x.folhas}"></label>`).join('')}</div>
       <div><h3>Riscos por tamanho</h3>${c.tamanhos.map(x => `<label class="campo">${h(x.tamanho)}<input type="number" min="1" step="1" data-tam="${x.posicao}" value="${x.riscos}"></label>`).join('')}</div>
     </div>
     <div class="tabela-wrap" style="margin-top:12px"><table><thead><tr><th>Cor</th><th>Tamanho</th><th class="n">Peças</th><th class="n">Etiquetas</th></tr></thead><tbody id="prev"></tbody></table></div>`;
@@ -164,7 +171,7 @@ function telaConfirmar(c, depois) {
         m.querySelector('#prev').innerHTML = linhas.map(({ cor, t }) => {
           const fo = +m.querySelector(`[data-cor="${cor.posicao}"]`).value || 0, ri = +m.querySelector(`[data-tam="${t.posicao}"]`).value || 0;
           tp += fo * ri; te += ri;
-          return `<tr><td>${h(cor.cor)}</td><td>${h(t.tamanho)}</td><td class="n">${num(fo * ri)}</td><td class="n">${ri}</td></tr>`;
+          return `<tr><td>${h(rotCor(c, cor))}</td><td>${h(t.tamanho)}</td><td class="n">${num(fo * ri)}</td><td class="n">${ri}</td></tr>`;
         }).join('') + `<tr class="grupo"><td colspan="2">Total</td><td class="n">${num(tp)}</td><td class="n">${num(te)}</td></tr>`;
       };
       m.addEventListener('input', atualizar); atualizar();
