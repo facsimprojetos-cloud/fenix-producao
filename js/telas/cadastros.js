@@ -1,5 +1,6 @@
 import { db, tem } from '../app.js';
-import { h, moeda, chip, modal, ler, toast, msgErro, limparCache, formDados, confirmar } from '../util.js';
+import { h, num, moeda, chip, modal, ler, toast, msgErro, limparCache, formDados, confirmar, cadastros } from '../util.js';
+import { formInsumo } from './estoque.js';
 
 const TABELAS = {
   produtos: { nome: 'Produtos', ordem: 'nome', campos: [
@@ -18,6 +19,7 @@ const TABELAS = {
   cores: { nome: 'Cores', ordem: 'nome', campos: [{ k: 'nome', r: 'Cor', req: true }], colunas: (x) => [h(x.nome)], cab: ['Cor'] },
   tamanhos: { nome: 'Tamanhos', ordem: 'ordem', campos: [{ k: 'nome', r: 'Tamanho', req: true }, { k: 'ordem', r: 'Ordem de exibição', tipo: 'number' }],
     colunas: (x) => [h(x.nome), x.ordem], cab: ['Tamanho', 'Ordem'] },
+  insumos: { nome: 'Insumos (tecido, aviamento, linha)', especial: true },
   operadores: { nome: 'Operadores', ordem: 'nome', campos: [{ k: 'nome', r: 'Nome', req: true }, { k: 'setor', r: 'Setor' }],
     colunas: (x) => [h(x.nome), h(x.setor || '')], cab: ['Nome', 'Setor'] },
 };
@@ -25,6 +27,7 @@ let aba = 'produtos';
 let mostrarInativos = false;
 
 export async function render(el) {
+  if (aba === 'insumos') return renderInsumos(el);
   const t = TABELAS[aba], admin = tem('cadastros');
   let q = db.from(aba).select('*').order(t.ordem);
   if (!mostrarInativos) q = q.eq('ativo', true);
@@ -83,4 +86,28 @@ function form(reg, depois) {
       }
     }]
   });
+}
+
+// Insumos: mesmo cadastro da tela Estoque de insumos (perfil cadastros ou estoque)
+async function renderInsumos(el) {
+  const pode = tem('cadastros') || tem('estoque');
+  let q = db.from('v_insumos').select('*').order('tipo').order('nome');
+  if (!mostrarInativos) q = q.eq('ativo', true);
+  const [lista, cad] = await Promise.all([ler(q), cadastros(db)]);
+  const q3 = (v) => num(v, Number(v) % 1 ? 3 : 0);
+  el.innerHTML = `
+    <div class="cab"><div><h1>Cadastros</h1><p>${pode ? 'Você pode incluir e alterar cadastros.' : 'Consulta (sem permissão de edição).'}</p></div>
+      ${pode ? `<button class="btn acento" id="novo">+ Novo insumo</button>` : ''}</div>
+    <div class="abas">${Object.entries(TABELAS).map(([k, v]) => `<button data-a="${k}" class="${aba === k ? 'ativo' : ''}">${v.nome}</button>`).join('')}</div>
+    <label class="peq"><input type="checkbox" id="inat" ${mostrarInativos ? 'checked' : ''}> mostrar inativos</label>
+    <p class="muted peq" style="margin:6px 0 0">Entradas, saídas, ficha de consumo e previsão ficam em <a href="#/estoque">Estoque de insumos</a>.</p>
+    <div class="tabela-wrap" style="margin-top:8px"><table><thead><tr><th>Tipo</th><th>Insumo</th><th>Cor</th><th>Unidade</th><th class="n">Estoque mínimo</th><th class="n">Custo un.</th><th>Fornecedor</th><th class="n">Saldo</th><th>Status</th>${pode ? '<th></th>' : ''}</tr></thead>
+      <tbody>${lista.map(x => `<tr><td>${chip(x.tipo.toLowerCase(), x.tipo === 'TECIDO' ? 'info' : x.tipo === 'LINHA' ? 'acento' : '')}</td><td class="forte">${h(x.nome)}</td><td>${h(x.cor || '')}</td><td>${h(x.unidade)}</td>
+        <td class="n">${Number(x.estoque_minimo) ? q3(x.estoque_minimo) : '—'}</td><td class="n">${x.custo_unit != null ? moeda(x.custo_unit) : '—'}</td><td>${h(x.fornecedor || '')}</td>
+        <td class="n" style="${x.abaixo_minimo ? 'color:var(--erro);font-weight:700' : ''}">${q3(x.saldo)}</td><td>${x.ativo ? chip('Ativo', 'ok') : chip('Inativo', 'erro')}</td>
+        ${pode ? `<td><button class="btn peq" data-ed="${x.id}">Editar</button></td>` : ''}</tr>`).join('') || '<tr><td colspan="10" class="vazio">Nenhum insumo cadastrado.</td></tr>'}</tbody></table></div>`;
+  el.querySelectorAll('[data-a]').forEach(b => b.onclick = () => { aba = b.dataset.a; render(el); });
+  el.querySelector('#inat').onchange = (e) => { mostrarInativos = e.target.checked; render(el); };
+  el.querySelector('#novo')?.addEventListener('click', () => formInsumo(cad, null, () => render(el)));
+  el.querySelectorAll('[data-ed]').forEach(b => b.onclick = () => formInsumo(cad, lista.find(x => String(x.id) === b.dataset.ed), () => render(el)));
 }

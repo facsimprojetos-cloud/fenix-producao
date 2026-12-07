@@ -71,7 +71,7 @@ function renderEstoque(alvo, el, cad, insumos, pode) {
   desenhar();
 }
 
-function formInsumo(cad, i, depois) {
+export function formInsumo(cad, i, depois) {
   modal({
     titulo: i ? `Editar insumo — ${i.descricao}` : 'Novo insumo',
     corpo: `<div class="grade g2">
