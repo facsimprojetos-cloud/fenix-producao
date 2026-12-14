@@ -10,8 +10,10 @@ const TABELAS = {
     { k: 'valor_cima', r: 'Valor parte de cima (R$)', tipo: 'number' },
     { k: 'valor_baixo', r: 'Valor parte de baixo (R$)', tipo: 'number' },
     { k: 'imagem_url', r: 'Link da imagem' },
-  ], colunas: (x) => [h(x.nome), h(x.classificacao), h(x.categoria || ''), x.valor_cima != null ? moeda(x.valor_cima) : '—', x.valor_baixo != null ? moeda(x.valor_baixo) : '—', moeda(x.valor_faccao)],
-    cab: ['Produto', 'Classif.', 'Categoria', 'Cima', 'Baixo', 'Valor facção'] },
+  ], colunas: (x) => [h(x.nome), h(x.classificacao), h(x.categoria || ''), x.valor_cima != null ? moeda(x.valor_cima) : '—', x.valor_baixo != null ? moeda(x.valor_baixo) : '—', moeda(x.valor_faccao),
+      x._custo?.tecido ? `${h(x._custo.tecido)}<div class="peq muted">${num(x._custo.tecido_consumo, 3)} ${h(x._custo.tecido_unidade || '')}/peça${x._custo.custo_tecido != null ? ' · ' + moeda(x._custo.custo_tecido) : ' · sem preço'}</div>` : '<span class="muted">—</span>',
+      x._custo ? `<b>${moeda(x._custo.custo_total)}</b>${x._custo.tecido_sem_preco ? '<div class="peq" style="color:var(--erro)">tecido sem preço</div>' : !x._custo.tecido ? '<div class="peq muted">só costureira</div>' : ''}` : '—'],
+    cab: ['Produto', 'Classif.', 'Categoria', 'Cima', 'Baixo', 'Valor facção', 'Tecido', 'Custo total'] },
   faccoes: { nome: 'Facções', ordem: 'nome', campos: [
     { k: 'nome', r: 'Nome', req: true }, { k: 'codigo', r: 'Código' }, { k: 'modelos', r: 'Modelos que faz' },
     { k: 'interna', r: 'Produção interna?', tipo: 'bool' },
@@ -32,6 +34,11 @@ export async function render(el) {
   let q = db.from(aba).select('*').order(t.ordem);
   if (!mostrarInativos) q = q.eq('ativo', true);
   const lista = await ler(q);
+  if (aba === 'produtos') {
+    const custos = await ler(db.from('v_produtos_custo').select('*'));
+    const m = new Map(custos.map(c => [c.produto_id, c]));
+    lista.forEach(x => { x._custo = m.get(x.id); });
+  }
   el.innerHTML = `
     <div class="cab"><div><h1>Cadastros</h1><p>${admin ? 'Você pode incluir e alterar cadastros.' : 'Consulta (sem permissão de edição).'}</p></div>
       ${admin ? `<button class="btn acento" id="novo">+ Novo</button>` : ''}</div>
@@ -64,12 +71,49 @@ function campo(c, v) {
   return `<label class="campo">${c.r}<input name="${c.k}" ${c.tipo === 'number' ? 'type="number" step="0.01" min="0"' : ''} value="${h(val ?? '')}" ${c.req ? 'required' : ''}></label>`;
 }
 
-function form(reg, depois) {
+async function form(reg, depois) {
   const t = TABELAS[aba];
+  const ehProd = aba === 'produtos';
+  let tecidos = [], atual = null;
+  if (ehProd) {
+    const ins = await ler(db.from('v_insumos').select('id,nome,cor,custo_unit,unidade,ativo').eq('tipo', 'TECIDO').order('nome'));
+    // um tecido por nome (cada cor é um insumo); preço = média do custo das cores com custo
+    const porNome = new Map();
+    ins.filter(i => i.ativo).forEach(i => {
+      const x = porNome.get(i.nome) || { id: i.id, nome: i.nome, unidade: i.unidade, precos: [] };
+      if (i.custo_unit != null) x.precos.push(Number(i.custo_unit));
+      porNome.set(i.nome, x);
+    });
+    tecidos = [...porNome.values()].map(x => ({ ...x, preco: x.precos.length ? x.precos.reduce((a, b) => a + b, 0) / x.precos.length : null }));
+    if (reg) atual = reg._custo || (await ler(db.from('v_produtos_custo').select('*').eq('produto_id', reg.id)))[0];
+    if (atual?.tecido_insumo_id) {
+      const nomeAtual = ins.find(i => i.id === atual.tecido_insumo_id)?.nome;
+      const tt = tecidos.find(x => x.nome === nomeAtual); if (tt) atual._sel = tt.id;
+    }
+  }
+  const secaoCusto = !ehProd ? '' : `
+    <div style="grid-column:1/-1;border-top:1px solid var(--linha,#ddd);padding-top:10px;margin-top:4px"><b>Custo do produto</b>
+      <p class="muted peq" style="margin:2px 0 8px">Tecido: escolha o tecido cadastrado em Insumos; o preço vem do estoque (média das cores). Costureira: valor de cima + valor de baixo.</p></div>
+    <label class="campo">Tecido<select id="ptec"><option value="">Sem tecido</option>${tecidos.map(x => `<option value="${x.id}" data-preco="${x.preco ?? ''}" data-un="${h(x.unidade)}" ${atual?._sel === x.id ? 'selected' : ''}>${h(x.nome)}${x.preco != null ? ' — ' + moeda(x.preco) + '/' + h(x.unidade) : ' — sem preço'}</option>`).join('')}</select></label>
+    <label class="campo">Quantidade de tecido por peça <span id="pun" class="muted"></span><input type="number" id="pcons" min="0" step="0.001" value="${atual?.tecido_consumo ?? ''}"></label>
+    <div style="grid-column:1/-1" class="ok-box" id="pcusto"></div>`;
   modal({
-    titulo: `${reg ? 'Editar' : 'Novo'} — ${t.nome}`,
-    corpo: `<form id="fcad" class="grade">${t.campos.map(c => campo(c, reg)).join('')}
-      ${reg ? `<label class="campo"><input type="checkbox" name="ativo" ${reg.ativo ? 'checked' : ''} style="width:auto;min-height:0"> Ativo</label>` : ''}</form>`,
+    titulo: `${reg ? 'Editar' : 'Novo'} — ${t.nome}`, largo: ehProd,
+    corpo: `<form id="fcad" class="grade ${ehProd ? 'g2' : ''}">${t.campos.map(c => campo(c, reg)).join('')}
+      ${reg ? `<label class="campo"><input type="checkbox" name="ativo" ${reg.ativo ? 'checked' : ''} style="width:auto;min-height:0"> Ativo</label>` : ''}${secaoCusto}</form>
+      ${ehProd && !tecidos.length ? '<p class="muted peq">Nenhum tecido cadastrado ainda. Cadastre em Cadastros → Insumos (tipo Tecido) para calcular o custo do tecido.</p>' : ''}`,
+    aoAbrir: !ehProd ? undefined : (m) => {
+      const at = () => {
+        const o = m.querySelector('#ptec').selectedOptions[0], preco = o?.dataset.preco === '' || !o?.value ? null : +o.dataset.preco;
+        const cons = +m.querySelector('#pcons').value || 0;
+        const cima = +m.querySelector('[name=valor_cima]').value || 0, baixo = +m.querySelector('[name=valor_baixo]').value || 0;
+        m.querySelector('#pun').textContent = o?.value ? `(${o.dataset.un})` : '';
+        const tec = o?.value && preco != null ? Math.round(cons * preco * 100) / 100 : 0;
+        m.querySelector('#pcusto').innerHTML = `Tecido: <b>${o?.value ? (preco != null ? `${num(cons, 3)} × ${moeda(preco)} = ${moeda(tec)}` : 'tecido sem preço no estoque') : '—'}</b> · Costureira: <b>${moeda(cima + baixo)}</b><br>
+          Custo total: <b style="font-size:1.15rem">${moeda(tec + cima + baixo)}</b>`;
+      };
+      m.addEventListener('input', at); m.addEventListener('change', at); at();
+    },
     botoes: [{ texto: 'Cancelar' }, {
       texto: 'Salvar', classe: 'pri', acao: async (m) => {
         const f = m.querySelector('#fcad'); if (!f.reportValidity()) return false;
@@ -80,8 +124,14 @@ function form(reg, depois) {
           else dados[c.k] = d[c.k] === '' ? null : d[c.k];
         });
         if (reg) dados.ativo = f.ativo.checked;
-        const { error } = reg ? await db.from(aba).update(dados).eq('id', reg.id) : await db.from(aba).insert(dados);
+        const tecId = ehProd ? (+m.querySelector('#ptec').value || null) : null, cons = ehProd ? +m.querySelector('#pcons').value : null;
+        if (ehProd && tecId && !(cons > 0)) { toast('Informe a quantidade de tecido por peça.', 'erro'); return false; }
+        const { data: salvo, error } = reg ? await db.from(aba).update(dados).eq('id', reg.id).select('id').single() : await db.from(aba).insert(dados).select('id').single();
         if (error) { toast(msgErro(error), 'erro'); return false; }
+        if (ehProd && (tecId || atual?.tecido_insumo_id)) {
+          const { error: e2 } = await db.rpc('salvar_tecido_produto', { p_produto_id: salvo.id, p_insumo_id: tecId, p_consumo: tecId ? cons : null });
+          if (e2) { toast('Produto salvo, mas o tecido não: ' + msgErro(e2), 'erro'); limparCache(); depois(); return; }
+        }
         limparCache(); toast('Salvo.', 'ok'); depois();
       }
     }]
