@@ -237,8 +237,19 @@ async function renderLinhas(alvo, el, cad) {
   const pode = tem('financeiro');
   let q = db.from('v_descontos').select('*').eq('tipo', 'LINHA').order('data', { ascending: false }).order('criado_em', { ascending: false }).limit(500);
   if (fFac) q = q.eq('faccao_id', +fFac);
-  const [lista, tabela] = await Promise.all([ler(q), ler(db.from('linhas_tabela').select('*').order('tipo').order('cor'))]);
+  const [lista, tabela, estLinhas] = await Promise.all([ler(q), ler(db.from('linhas_tabela').select('*').order('tipo').order('cor')),
+    pode ? ler(db.from('v_insumos').select('id,nome,cor,descricao,saldo,unidade').eq('tipo', 'LINHA').eq('ativo', true).order('nome').order('cor')) : []]);
   const ativas = tabela.filter(t => t.ativo);
+  // Sugere a linha do estoque pela linha da tabela + cor (RETA → RETA; FIO … → FIO DE OVERLOQUE). Tolera BRANCO/BRANCA, acentos e letras repetidas.
+  const norm = (s) => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toUpperCase().replace(/[^A-Z0-9]/g, '').replace(/(.)\1+/g, '$1').replace(/[AO]$/, '');
+  const sugerir = (t, cor) => {
+    if (!t) return null;
+    const ehFio = /^FIO/i.test(t.tipo);
+    const c = norm(t.cor === 'TODOS' ? cor : t.cor);
+    const ok = estLinhas.filter(i => (ehFio ? /FIO|OVERLOQUE/i.test(i.nome) : norm(i.nome) === norm(t.tipo)) && c && norm(i.cor) === c);
+    return ok.length === 1 ? ok[0] : null;
+  };
+  const fmtSaldo = (i) => `${num(i.saldo, i.saldo % 1 ? 2 : 0)} ${i.unidade || ''}`.trim();
   const nomeLinha = (t) => `${t.tipo} — ${t.cor === 'TODOS' ? 'todas as cores' : t.cor} — ${moeda(t.preco)}`;
   const aberto = lista.filter(d => d.situacao === 'ABERTO').reduce((a, d) => a + Number(d.valor), 0);
   alvo.innerHTML = `
@@ -250,17 +261,20 @@ async function renderLinhas(alvo, el, cad) {
         <label class="campo">Quantidade<input type="number" id="lq" min="1" step="1" value="1"></label>
         <label class="campo" id="lcor-box" style="display:none">Cor<input id="lc" placeholder="Ex.: AZUL"></label>
         <label class="campo">Observação (opcional)<input id="lo"></label>
+        <label class="campo">Baixar do estoque<select id="li"><option value="">Não baixar do estoque</option>${estLinhas.map(i => `<option value="${i.id}">${h(i.descricao)} — saldo ${h(fmtSaldo(i))}</option>`).join('')}</select></label>
       </div>
+      <p class="peq" id="li-aviso" style="margin:6px 0 0"></p>
       <div style="margin-top:8px;display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
         <span id="ltot" class="forte"></span><button class="btn acento" id="lsalvar">Lançar linha</button></div>
-      <p class="muted peq" style="margin:6px 0 0">O valor vem da tabela de preços e entra como desconto, discriminado, no próximo pagamento do costureiro.</p></div>` : ''}
+      <p class="muted peq" style="margin:6px 0 0">O valor vem da tabela de preços e entra como desconto, discriminado, no próximo pagamento do costureiro. Se escolher a linha do estoque, a quantidade sai do Estoque de insumos; cancelar o lançamento devolve ao estoque.</p></div>` : ''}
     <p>Em aberto${fFac ? '' : ' (todas as facções)'}: <b style="color:var(--erro)">${moeda(aberto)}</b></p>
-    <div class="tabela-wrap"><table><thead><tr><th>Data</th><th>Costureiro</th><th>Linha</th><th>Cor</th><th class="n">Qtd.</th><th class="n">Preço</th><th class="n">Valor</th><th>Situação</th><th>Lançado por</th><th></th></tr></thead>
+    <div class="tabela-wrap"><table><thead><tr><th>Data</th><th>Costureiro</th><th>Linha</th><th>Cor</th><th class="n">Qtd.</th><th class="n">Preço</th><th class="n">Valor</th><th>Estoque</th><th>Situação</th><th>Lançado por</th><th></th></tr></thead>
       <tbody>${lista.map(d => `<tr><td>${data(d.data)}</td><td class="forte">${h(d.faccao)}</td><td>${h(d.linha)}${d.motivo ? `<div class="peq muted">${h(d.motivo)}</div>` : ''}</td><td>${h(d.cor || '')}</td>
         <td class="n">${num(d.qtd, d.qtd % 1 ? 2 : 0)}</td><td class="n">${moeda(d.preco_unit)}</td><td class="n forte">${moeda(d.valor)}</td>
+        <td class="peq">${d.estoque_insumo ? `Baixado: ${h(d.estoque_insumo)}` : '<span class="muted">—</span>'}</td>
         <td>${situacaoDesc(d)}</td><td class="peq">${h(d.criado_por_nome || '')}</td>
         <td>${pode && d.situacao === 'ABERTO' ? `<button class="btn peq perigo" data-cd="${d.id}">Cancelar</button>` : ''}</td></tr>`).join('')
-        || '<tr><td colspan="10" class="vazio">Nenhuma linha lançada.</td></tr>'}</tbody></table></div>
+        || '<tr><td colspan="11" class="vazio">Nenhuma linha lançada.</td></tr>'}</tbody></table></div>
 
     <h2 style="margin-top:18px">Tabela de preço — linhas</h2>
     <div class="tabela-wrap"><table style="max-width:640px"><thead><tr><th>Linha</th><th>Cor</th><th class="n">Preço</th><th>Situação</th>${pode ? '<th></th>' : ''}</tr></thead>
@@ -274,14 +288,32 @@ async function renderLinhas(alvo, el, cad) {
     const qv = +alvo.querySelector('#lq')?.value || 0;
     if (alvo.querySelector('#ltot')) alvo.querySelector('#ltot').textContent = t ? `Valor: ${moeda(Math.round(qv * t.preco * 100) / 100)}` : '';
   };
-  alvo.querySelector('#ll')?.addEventListener('change', atTot); alvo.querySelector('#lq')?.addEventListener('input', atTot); atTot();
+  const avisoEst = () => {
+    const av = alvo.querySelector('#li-aviso'); if (!av) return;
+    const t = ativas.find(x => String(x.id) === alvo.querySelector('#ll').value);
+    const i = estLinhas.find(x => String(x.id) === alvo.querySelector('#li').value);
+    const qv = +alvo.querySelector('#lq').value || 0;
+    if (i) { av.style.color = qv > Number(i.saldo) ? 'var(--erro)' : ''; av.innerHTML = qv > Number(i.saldo) ? `⚠️ Saldo de <b>${h(i.descricao)}</b> é ${h(fmtSaldo(i))}: lance a entrada no Estoque ou escolha "Não baixar do estoque".` : `Sai do estoque: <b>${num(qv)} × ${h(i.descricao)}</b> (saldo ${h(fmtSaldo(i))}).`; }
+    else { av.style.color = ''; av.innerHTML = t ? '<span class="muted">Não vai baixar do estoque.</span>' : ''; }
+  };
+  const sugerirEst = () => {
+    const sel = alvo.querySelector('#li'); if (!sel) return;
+    const t = ativas.find(x => String(x.id) === alvo.querySelector('#ll').value);
+    const s = sugerir(t, alvo.querySelector('#lc')?.value);
+    sel.value = s ? String(s.id) : ''; avisoEst();
+  };
+  alvo.querySelector('#ll')?.addEventListener('change', () => { atTot(); sugerirEst(); });
+  alvo.querySelector('#lc')?.addEventListener('input', sugerirEst);
+  alvo.querySelector('#li')?.addEventListener('change', avisoEst);
+  alvo.querySelector('#lq')?.addEventListener('input', () => { atTot(); avisoEst(); }); atTot();
   alvo.querySelector('#lsalvar')?.addEventListener('click', async () => {
     const f = +alvo.querySelector('#lf').value, l = +alvo.querySelector('#ll').value, qv = +alvo.querySelector('#lq').value;
     if (!f) return toast('Escolha o costureiro.', 'erro');
     if (!l) return toast('Escolha a linha.', 'erro');
     if (!(qv > 0)) return toast('Informe a quantidade.', 'erro');
     if (await chamar(db, 'lancar_linha', { p_faccao_id: f, p_data: alvo.querySelector('#ld').value, p_linha_id: l, p_qtd: qv,
-      p_cor: alvo.querySelector('#lc').value || null, p_obs: alvo.querySelector('#lo').value || null })) { toast('Linha lançada.', 'ok'); render(el); }
+      p_cor: alvo.querySelector('#lc').value || null, p_obs: alvo.querySelector('#lo').value || null,
+      p_insumo_id: +alvo.querySelector('#li').value || null })) { toast(alvo.querySelector('#li').value ? 'Linha lançada e baixada do estoque.' : 'Linha lançada.', 'ok'); render(el); }
   });
   ligarCancelar(alvo, lista, el);
   const editar = (t) => modal({
