@@ -13,9 +13,12 @@ export async function render(el) {
   const pode = tem('faccao');
   const sup = tem('supervisor');
   const cad = await cadastros(db);
-  let lista;
+  let lista, chegados = [];
   if (aba === 'conferir') {
-    lista = await ler(db.from('v_retornos').select('*').is('data_conferencia', null).not('situacao', 'in', '(PAGO,IGNORADO)').order('data_retorno'));
+    [lista, chegados] = await Promise.all([
+      ler(db.from('v_retornos').select('*').is('data_conferencia', null).not('situacao', 'in', '(PAGO,IGNORADO)').order('data_retorno')),
+      // envios marcados como "Chegou" que ainda não tiveram o retorno lançado
+      ler(db.from('v_envios').select('*').not('chegou_em', 'is', null).is('data_retorno', null).order('chegou_em'))]);
   } else {
     let q = db.from('v_envios').select('*').order('previsao').limit(500);
     q = aba === 'aberto' ? q.is('data_retorno', null) : q.not('data_retorno', 'is', null).order('data_retorno', { ascending: false });
@@ -25,24 +28,26 @@ export async function render(el) {
   const consertos = new Map();
   if (aba !== 'conferir') (await ler(db.from('v_envios_consertos').select('*'))).forEach(c => consertos.set(c.envio_id, c));
   lista.forEach(x => { const c = consertos.get(x.id); x.em_conserto = c?.em_conserto || 0; x.conserto_recebido = c?.conserto_recebido || 0; });
-  const filtrada = lista.filter(x => (!fFac || String(x.faccao_id) === fFac) && (!fAtraso || x.atraso === fAtraso)
+  const filtro = (x) => (!fFac || String(x.faccao_id) === fFac) && (!fAtraso || x.atraso === fAtraso)
     && (!fProd || x.produto === fProd) && (!fCor || x.cor === fCor) && (!fTam || x.tamanho === fTam)
-    && (!busca || [x.lote, x.sublote, x.produto, x.cor, x.faccao].join(' ').toLowerCase().includes(busca.toLowerCase())));
+    && (!busca || [x.lote, x.sublote, x.produto, x.cor, x.faccao, x.obs_remessa].join(' ').toLowerCase().includes(busca.toLowerCase()));
+  const filtrada = lista.filter(filtro);
+  const chegadosF = chegados.filter(filtro);
   // opções de cor/tamanho seguem o produto escolhido
-  const baseOpcoes = lista.filter(x => !fProd || x.produto === fProd);
+  const baseOpcoes = [...lista, ...chegados].filter(x => !fProd || x.produto === fProd);
 
   el.innerHTML = `
     <div class="cab"><div><h1>Gestão de Facção</h1><p>Acompanhe o que está nas facções, registre retornos e confira.</p></div></div>
     <div class="abas">
       <button data-a="aberto" class="${aba === 'aberto' ? 'ativo' : ''}">Em aberto</button>
-      <button data-a="conferir" class="${aba === 'conferir' ? 'ativo' : ''}">Retornos a conferir</button>
+      <button data-a="conferir" class="${aba === 'conferir' ? 'ativo' : ''}">Retornos a conferir${aba === 'conferir' && chegados.length + lista.length ? ` (${chegados.length + lista.length})` : ''}</button>
       <button data-a="retornados" class="${aba === 'retornados' ? 'ativo' : ''}">Retornados</button>
     </div>
     <div class="filtros">
       <label class="campo">Facção<select id="ff">${opcoes(cad.faccoes, fFac, 'nome', 'id', 'Todas')}</select></label>
       ${aba !== 'conferir' ? `<label class="campo">Prazo<select id="fa"><option value="">Todos</option>
         ${(aba === 'aberto' ? ['Atrasado', 'No Prazo'] : ['Entregue no prazo', 'Entregue com atraso']).map(s => `<option ${fAtraso === s ? 'selected' : ''}>${s}</option>`).join('')}</select></label>` : ''}
-      ${sel('fp', 'Produto', distintos(lista, 'produto'), fProd)}
+      ${sel('fp', 'Produto', distintos([...lista, ...chegados], 'produto'), fProd)}
       ${sel('fc', 'Cor', distintos(baseOpcoes, 'cor'), fCor)}
       ${sel('ft', 'Tamanho', distintos(baseOpcoes, 'tamanho'), fTam)}
       <label class="campo">Lote / sublote<input id="fb" value="${h(busca)}" placeholder="Buscar lote…"></label>
@@ -61,14 +66,25 @@ export async function render(el) {
   const alvo = el.querySelector('#lista');
 
   if (aba === 'conferir') {
-    alvo.innerHTML = `<div class="lista-cards">${filtrada.map(r => `<div class="item">
+    const cardChegou = (e) => `<div class="item">
+      <div class="linha1"><div><div class="tit">${h(e.faccao)}</div><div class="det">${h(e.produto)} · ${h(e.cor || '')} · ${h(e.tamanho || '')}</div>
+        <div class="det">Lote ${h(e.lote)} · Sublote ${h(e.sublote)} · Romaneio nº ${h(e.remessa_numero)}</div></div>${chip('Chegou', 'info')}</div>
+      ${obsBox(e.obs_remessa)}
+      <div class="det" style="margin-top:8px">Enviado <b>${num(e.qtd)}</b> · pendente <b>${num(e.saldo)}</b> · chegou ${data(e.chegou_em)}${e.chegou_por ? ` (${h(e.chegou_por)})` : ''}</div>
+      <div class="det">Falta contar e lançar as quantidades.</div>
+      <div class="acoes" style="margin-top:10px">${pode ? `<button class="btn pri peq" data-confch="${e.id}">Conferir</button><button class="btn peq" data-desch="${e.id}">Desfazer chegada</button>` : ''}</div>
+    </div>`;
+    alvo.innerHTML = `<div class="lista-cards">${chegadosF.map(cardChegou).join('')}${filtrada.map(r => `<div class="item">
       <div class="linha1"><div><div class="tit">${h(r.faccao)}</div><div class="det">${h(r.produto)} · ${h(r.cor || '')} · ${h(r.tamanho || '')}</div><div class="det">Lote ${h(r.lote)} · retorno ${data(r.data_retorno)}</div></div>${chip('A conferir', 'alerta')}</div>
+      ${obsBox(r.obs_remessa)}
       <div class="det" style="margin-top:8px">Cima: <b>${r.ret_cima}</b> (def. ${r.def_cima}, cons. ${r.cons_cima}) · Baixo: <b>${r.ret_baixo}</b> (def. ${r.def_baixo}, cons. ${r.cons_baixo})</div>
       <div class="det">Valor calculado: <b>${moeda(r.valor_a_pagar)}</b></div>
       ${r.conserto_qtd ? `<div class="det">Conserto: ${chip(`${r.conserto_qtd} ${r.conserto_status === 'Em conserto' ? 'em conserto' : 'recebido(s)'}`, r.conserto_status === 'Em conserto' ? 'alerta' : 'ok')}</div>` : ''}
       <div class="acoes" style="margin-top:10px">${pode ? `<button class="btn pri peq" data-conf="${r.id}">Conferir</button>` : ''}
         ${sup ? `<button class="btn peq perigo" data-exret="${r.id}">🗑 Excluir</button>` : ''}</div>
-    </div>`).join('') || '<div class="vazio">Nenhum retorno aguardando conferência.</div>'}</div>`;
+    </div>`).join('')}${chegadosF.length + filtrada.length ? '' : '<div class="vazio">Nenhum retorno aguardando conferência.</div>'}</div>`;
+    alvo.querySelectorAll('[data-confch]').forEach(b => b.onclick = () => formRetorno(chegadosF.find(e => e.id === b.dataset.confch), null, () => render(el)));
+    alvo.querySelectorAll('[data-desch]').forEach(b => b.onclick = () => desfazerChegada(chegadosF.find(e => e.id === b.dataset.desch), () => render(el)));
     alvo.querySelectorAll('[data-conf]').forEach(b => b.onclick = () => formRetorno(null, filtrada.find(r => r.id === b.dataset.conf), () => render(el)));
     alvo.querySelectorAll('[data-exret]').forEach(b => b.onclick = () => excluirRetorno(filtrada.find(r => r.id === b.dataset.exret), () => render(el)));
     return;
@@ -83,6 +99,11 @@ export async function render(el) {
   alvo.querySelectorAll('[data-acao]').forEach(b => b.onclick = async () => {
     const e = filtrada.find(x => x.id === b.dataset.id);
     if (b.dataset.acao === 'retorno') formRetorno(e, null, () => render(el));
+    if (b.dataset.acao === 'chegou') {
+      if (await confirmar('Chegou', `Marcar que chegou o <b>${h(e.produto)}</b> ${h(e.cor || '')} / ${h(e.tamanho || '')} (lote ${h(e.lote)}) de <b>${h(e.faccao)}</b>?${e.obs_remessa ? `<br>Observação: <b>${h(e.obs_remessa)}</b>` : ''}<br><br>Ele vai para <b>Retornos a conferir</b>, onde você lança as quantidades depois de contar.`, 'Chegou'))
+        if (await chamar(db, 'marcar_chegada', { p_envio_id: e.id, p_data: null })) { toast('Marcado como chegou. Está em Retornos a conferir.', 'ok'); render(el); }
+    }
+    if (b.dataset.acao === 'deschegou') desfazerChegada(e, () => render(el));
     if (b.dataset.acao === 'finalizar') finalizar(e, () => render(el));
     if (b.dataset.acao === 'ocorrencia') {
       const t = prompt('Ocorrência:', e.ocorrencia || ''); if (t === null) return;
@@ -101,12 +122,22 @@ export async function render(el) {
   });
 }
 
+const obsBox = (t) => t ? `<div class="det" style="margin-top:6px;padding:4px 8px;border:2px solid var(--pri, #173f78);border-radius:6px;font-weight:800">📝 ${h(t)}</div>` : '';
+
+async function desfazerChegada(e, depois) {
+  if (!e) return;
+  if (await confirmar('Desfazer chegada', `Tirar a marca de "chegou" do <b>${h(e.produto)}</b> (lote ${h(e.lote)}, ${h(e.faccao)})? Ele sai de Retornos a conferir e volta a aguardar.`, 'Desfazer'))
+    if (await chamar(db, 'desfazer_chegada', { p_envio_id: e.id })) { toast('Chegada desfeita.', 'ok'); depois(); }
+}
+
 function cartao(e, pode, sup) {
   const corAtraso = { 'Atrasado': 'erro', 'No Prazo': 'ok', 'Entregue no prazo': 'ok', 'Entregue com atraso': 'alerta' }[e.atraso];
   return `<div class="item">
     <div class="linha1"><div><div class="tit">${h(e.produto)}</div><div class="det">${h(e.cor || '')} · ${h(e.tamanho || '')} · Lote ${h(e.lote)}</div>
       <div class="det">Sublote ${h(e.sublote)} · Romaneio nº ${h(e.remessa_numero)}</div></div>
-      <div style="text-align:right">${chip(e.atraso, corAtraso)}<div class="det">${chip(e.status, e.status === 'Retorno Parcial' ? 'alerta' : e.status === 'Retornou' ? 'ok' : 'info')}</div></div></div>
+      <div style="text-align:right">${chip(e.atraso, corAtraso)}<div class="det">${chip(e.status, e.status === 'Retorno Parcial' ? 'alerta' : e.status === 'Retornou' ? 'ok' : 'info')}</div>
+        ${e.chegou_em && !e.data_retorno ? `<div class="det">${chip(`Chegou ${data(e.chegou_em)}`, 'info')}</div>` : ''}</div></div>
+    ${obsBox(e.obs_remessa)}
     <div class="nums"><div><b>${num(e.qtd)}</b><span>Enviado</span></div><div><b style="color:var(--ok)">${num(e.retornado)}</b><span>Retornado</span></div><div><b style="color:var(--alerta)">${num(e.saldo)}</b><span>Pendente</span></div></div>
     <div class="det">Envio ${data(e.data_envio)} · Previsão <b>${data(e.previsao)}</b>${e.dias_atraso > 0 ? ` · <span style="color:var(--erro)">${e.dias_atraso} dia(s) de atraso</span>` : ''}</div>
     ${e.classificacao === 'Conjunto' ? `<div class="det">Retorno cima/baixo: ${e.ret_cima} / ${e.ret_baixo}</div>` : ''}
@@ -115,7 +146,8 @@ function cartao(e, pode, sup) {
     <div class="det">Valor: ${moeda(e.valor_total)}</div>
     ${e.ocorrencia ? `<div class="aviso-box">Ocorrência: ${h(e.ocorrencia)}</div>` : ''}
     <div class="acoes" style="margin-top:10px">
-      ${pode && !e.data_retorno ? `<button class="btn pri peq" data-acao="retorno" data-id="${e.id}">Registrar retorno</button>
+      ${pode && !e.data_retorno ? `${e.chegou_em ? `<button class="btn peq" data-acao="deschegou" data-id="${e.id}">Desfazer chegada</button>` : `<button class="btn acento peq" data-acao="chegou" data-id="${e.id}">Chegou</button>`}
+        <button class="btn pri peq" data-acao="retorno" data-id="${e.id}">Registrar retorno</button>
         <button class="btn peq" data-acao="ocorrencia" data-id="${e.id}">Ocorrência</button>
         ${e.qtd_retornos > 0 ? `<button class="btn peq" data-acao="finalizar" data-id="${e.id}">Finalizar</button>` : ''}` : ''}
       ${e.qtd_retornos > 0 ? `<button class="btn peq" data-acao="historico" data-id="${e.id}">Retornos (${e.qtd_retornos})</button>` : ''}
@@ -131,7 +163,7 @@ async function formRetorno(envio, ret, depois) {
   if (!e) [e] = await ler(db.from('v_envios').select('*').eq('id', ret.envio_id));
   const temC = e.valor_cima != null, temB = e.valor_baixo != null;
   const restC = Math.max(0, e.qtd - e.ret_cima + (ret ? ret.ret_cima : 0)), restB = Math.max(0, e.qtd - e.ret_baixo + (ret ? ret.ret_baixo : 0));
-  const v = ret || { ret_cima: temC ? restC : 0, ret_baixo: temB ? restB : 0, def_cima: 0, def_baixo: 0, cons_cima: 0, cons_baixo: 0, data_retorno: hojeISO(), data_conferencia: hojeISO(), obs: '' };
+  const v = ret || { ret_cima: temC ? restC : 0, ret_baixo: temB ? restB : 0, def_cima: 0, def_baixo: 0, cons_cima: 0, cons_baixo: 0, data_retorno: e.chegou_em || hojeISO(), data_conferencia: hojeISO(), obs: '' };
   const parte = (rot, k, tem, max) => tem ? `<div class="card" style="margin:0"><h3>${rot}</h3>
       <label class="campo">Retornadas (faltam ${max})<input type="number" min="0" name="ret_${k}" value="${v['ret_' + k]}"></label>
       <label class="campo">Com defeito<input type="number" min="0" name="def_${k}" value="${v['def_' + k]}"></label>
@@ -139,7 +171,8 @@ async function formRetorno(envio, ret, depois) {
   modal({
     titulo: ret ? 'Conferir retorno' : 'Registrar retorno', largo: true,
     corpo: `<p><b>${h(e.faccao)}</b> — ${h(e.produto)} · ${h(e.cor || '')} · ${h(e.tamanho || '')} · Lote ${h(e.lote)}<br>
-        Enviado <b>${num(e.qtd)}</b> · já retornado ${temC && temB ? `cima ${e.ret_cima} / baixo ${e.ret_baixo}` : num(e.retornado)}</p>
+        Enviado <b>${num(e.qtd)}</b> · já retornado ${temC && temB ? `cima ${e.ret_cima} / baixo ${e.ret_baixo}` : num(e.retornado)}${e.chegou_em ? ` · chegou ${data(e.chegou_em)}` : ''}</p>
+      ${obsBox(e.obs_remessa || ret?.obs_remessa)}
       <form id="fr" class="grade">
         <div class="grade ${temC && temB ? 'g2' : ''}">${parte('Parte de cima', 'cima', temC, restC)}${parte('Parte de baixo', 'baixo', temB, restB)}</div>
         <div class="grade g2">

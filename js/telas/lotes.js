@@ -104,7 +104,7 @@ async function telaEnvio(itens, depois) {
           <td class="n" data-total></td></tr>`;
       }).join('')}</tbody>
       <tfoot><tr class="grupo"><td colspan="3">Total</td><td class="n" id="tq"></td><td colspan="2"></td><td class="n" id="tv"></td></tr></tfoot></table></div>
-    <label class="campo" style="margin-top:10px">Observação<input id="obs"></label>`;
+    <label class="campo" style="margin-top:10px">Observação (sai impressa no OP — ex.: estampa)<input id="obs"></label>`;
   modal({
     titulo: 'Enviar para facção', corpo, largo: true,
     aoAbrir: (m) => {
