@@ -18,7 +18,9 @@ let listaExt = [], listaCal = [];   // o que está na tela (com filtros), para e
 const unique = (arr) => [...new Set(arr.filter(Boolean))].sort((a, b) => String(a).localeCompare(String(b), 'pt-BR', { numeric: true }));
 const cores = { orange: '#c2410c', emerald: '#047857', amber: '#b45309', rose: '#be123c' };
 const metric = (nome, valor, tom = 'orange') => `<div class="bi-card"><div class="bi-kpi-rot">${h(nome)}</div><div class="bi-kpi" style="color:${cores[tom]}">${fmt(valor)}</div></div>`;
-const isIssue = (x) => x.diferencaPartes > 0 || x.pendentesConferencia > 0 || (x.entregue && x.saldo > 0);
+// "Chegou" (marcado na Gestão de Facção) = não está mais na costureira: sai de Aguardando retorno e vai para Faltas e conferência.
+const naCostureira = (x) => !x.entregue && !x.chegou;
+const isIssue = (x) => x.chegou || x.diferencaPartes > 0 || x.pendentesConferencia > 0 || (x.entregue && x.saldo > 0);
 
 async function lerTudo(montar) {
   const tudo = []; let i = 0;
@@ -47,24 +49,26 @@ async function carregar() {
     const saldo = Math.max(0, e.qtd - ret);
     const semConf = rs.filter(r => !(r.ret_cima > 0) && !(r.ret_baixo > 0)).length;
     const entregue = !!e.data_retorno;
+    const chegou = !entregue && !!e.chegou_em;
     const datasRet = rs.map(r => r.data_conferencia || r.data_retorno).filter(Boolean).sort().reverse();
     const dataEntrega = e.data_retorno || datasRet[0] || '';
-    const prev = dia(e.previsao), ref = entregue ? dia(dataEntrega) : hoje0;
+    const prev = dia(e.previsao), ref = entregue ? dia(dataEntrega) : chegou ? dia(e.chegou_em) : hoje0;
     let situacaoPrazo = 'Sem data para apurar', dias = 0;
-    if (prev && ref) { dias = Math.max(0, Math.round((ref - prev) / 86400000)); situacaoPrazo = entregue ? (dias > 0 ? 'Entregue com atraso' : 'Entregue no prazo') : (dias > 0 ? 'Atrasado' : 'No prazo'); }
+    if (prev && ref) { dias = Math.max(0, Math.round((ref - prev) / 86400000)); situacaoPrazo = entregue || chegou ? (dias > 0 ? 'Entregue com atraso' : 'Entregue no prazo') : (dias > 0 ? 'Atrasado' : 'No prazo'); }
     const difPartes = vistoC && vistoB ? Math.abs(cima - baixo) : 0;
     const obsConf = [];
     if (difPartes > 0) obsConf.push('Diferença de ' + difPartes + ' entre parte de cima e parte de baixo');
+    if (chegou) obsConf.push('Chegou em ' + data(e.chegou_em) + ' — falta contar e lançar o retorno');
     if (semConf) obsConf.push(semConf + ' registro(s) sem quantidades conferidas');
     if (rs.some(r => r.pendencia)) obsConf.push('Há pendências de revisão no Retorno Parcial');
     return {
       id: e.id, lote: e.lote, sublote: e.sublote, produto: e.produto, cor: e.cor || '', grade: e.tamanho || '', faccao: e.faccao,
-      qtd: e.qtd, retornado: Math.min(e.qtd, ret), saldo, saldoTeorico: saldo, status: e.status,
+      qtd: e.qtd, retornado: Math.min(e.qtd, ret), saldo, saldoTeorico: saldo, status: chegou ? 'Chegou (a conferir)' : e.status, chegou, chegouEm: data(e.chegou_em),
       entregue, dataEntrega: data(dataEntrega), envio: data(e.data_envio), previsao: data(e.previsao),
-      situacaoPrazo, diasAtraso: dias, atrasado: !entregue && dias > 0 && !!prev,
+      situacaoPrazo, diasAtraso: dias, atrasado: !entregue && !chegou && dias > 0 && !!prev,
       diferencaPartes: difPartes, retornoCima: cima, retornoBaixo: baixo,
       pendentesConferencia: semConf, parcialCount: rs.length,
-      statusConferencia: !rs.length ? 'Sem registro de retorno' : semConf ? 'Retorno a conferir' : saldo === 0 ? 'Retorno total' : 'Retorno parcial',
+      statusConferencia: chegou ? 'Chegou — a conferir' : !rs.length ? 'Sem registro de retorno' : semConf ? 'Retorno a conferir' : saldo === 0 ? 'Retorno total' : 'Retorno parcial',
       observacoesConferencia: obsConf,
       detalhesRetorno: rs.map(r => ({ data: data(r.data_retorno), cima: r.ret_cima, baixo: r.ret_baixo, conferencia: data(r.data_conferencia) || '-' })),
     };
@@ -119,7 +123,7 @@ function desenharExterna(corpo) {
   if (activeProduct !== 'TODOS' && !prods.includes(activeProduct)) activeProduct = 'TODOS';
   corpo.innerHTML = `
     <div class="bi-pills">
-      <button class="bi-pill ${externalTab === 'aguardando' ? 'ativo' : ''}" data-ext="aguardando">Aguardando retorno (${fmt(facData.filter(x => !x.entregue).length)})</button>
+      <button class="bi-pill ${externalTab === 'aguardando' ? 'ativo' : ''}" data-ext="aguardando">Aguardando retorno (${fmt(facData.filter(naCostureira).length)})</button>
       <button class="bi-pill ${externalTab === 'entregues' ? 'ativo' : ''}" data-ext="entregues">Entregues / Histórico (${fmt(facData.filter(x => x.entregue).length)})</button>
       <button class="bi-pill ${externalTab === 'faltas' ? 'ativo' : ''}" data-ext="faltas">Faltas e conferência (${fmt(facData.filter(isIssue).length)})</button>
     </div>
@@ -130,7 +134,7 @@ function desenharExterna(corpo) {
       <div class="grade g3" style="margin-top:10px">
         ${sel('faccao', 'Facção', facData.map(x => x.faccao), filtros.faccao, 'Todas')}
         ${sel('status', 'Status da Facção', facData.map(x => x.status), filtros.status, 'Todos')}
-        ${sel('conferencia', 'Conferência de Retorno', ['Sem registro de retorno', 'Retorno a conferir', 'Retorno parcial', 'Retorno total'], filtros.conferencia, 'Todos')}
+        ${sel('conferencia', 'Conferência de Retorno', ['Sem registro de retorno', 'Chegou — a conferir', 'Retorno a conferir', 'Retorno parcial', 'Retorno total'], filtros.conferencia, 'Todos')}
         ${sel('cor', 'Cor', facData.map(x => x.cor), filtros.cor, 'Todas')}
         ${sel('grade', 'Grade', facData.map(x => x.grade), filtros.grade, 'Todas')}
         <label class="campo">Busca<input id="busca" placeholder="Lote, sublote..." value="${h(filtros.busca)}"></label>
@@ -151,15 +155,15 @@ function desenharExterna(corpo) {
 
 function filtrar(corpo) {
   const f = filtros, q = f.busca.toLocaleLowerCase('pt-BR').trim();
-  const rows = facData.filter(x => (externalTab === 'aguardando' ? !x.entregue : externalTab === 'entregues' ? x.entregue : isIssue(x))
+  const rows = facData.filter(x => (externalTab === 'aguardando' ? naCostureira(x) : externalTab === 'entregues' ? x.entregue : isIssue(x))
     && (activeProduct === 'TODOS' || x.produto === activeProduct) && (!f.faccao || x.faccao === f.faccao) && (!f.status || x.status === f.status)
     && (!f.cor || x.cor === f.cor) && (!f.grade || x.grade === f.grade) && (!f.conferencia || x.statusConferencia === f.conferencia)
-    && (!pendingOnly || (!x.entregue && x.saldo > 0)) && (!lateOnly || (x.entregue ? x.situacaoPrazo === 'Entregue com atraso' : x.atrasado))
+    && (!pendingOnly || (naCostureira(x) && x.saldo > 0)) && (!lateOnly || (x.entregue || x.chegou ? x.situacaoPrazo === 'Entregue com atraso' : x.atrasado))
     && (!q || [x.lote, x.sublote, x.faccao, x.produto].join(' ').toLocaleLowerCase('pt-BR').includes(q)));
   listaExt = rows;
   const k = corpo.querySelector('#bi-kpis');
   if (externalTab === 'entregues') k.innerHTML = metric('Registros entregues', rows.length, 'emerald') + metric('Peças enviadas', sum(rows, 'qtd')) + metric('Entregues com atraso', rows.filter(x => x.situacaoPrazo === 'Entregue com atraso').length, 'rose') + metric('Com diferenças para conferir', rows.filter(isIssue).length, 'amber');
-  else if (externalTab === 'faltas') k.innerHTML = metric('Registros para conferir', rows.length, 'amber') + metric('Diferença entre partes', sum(rows, 'diferencaPartes'), 'rose') + metric('Registros sem conferência', sum(rows, 'pendentesConferencia'), 'amber') + metric('Entregues com saldo teórico', rows.filter(x => x.entregue && x.saldoTeorico > 0).length);
+  else if (externalTab === 'faltas') k.innerHTML = metric('Registros para conferir', rows.length, 'amber') + metric('Chegou (a contar)', rows.filter(x => x.chegou).length, 'amber') + metric('Diferença entre partes', sum(rows, 'diferencaPartes'), 'rose') + metric('Registros sem conferência', sum(rows, 'pendentesConferencia'), 'amber') + metric('Entregues com saldo teórico', rows.filter(x => x.entregue && x.saldoTeorico > 0).length);
   else k.innerHTML = metric('Quantidade enviada', sum(rows, 'qtd')) + metric('Peças retornadas', sum(rows, 'retornado'), 'emerald') + metric('Saldo ainda não retornado', sum(rows, 'saldo'), 'amber') + metric('Pendências atrasadas', sum(rows.filter(x => x.atrasado), 'saldo'), 'rose');
   corpo.querySelector('#rowsCount').textContent = `${fmt(rows.length)} registros · ${fmt(unique(rows.map(x => x.sublote)).length)} sublotes distintos`;
   const root = corpo.querySelector('#bi-cards');
@@ -175,7 +179,7 @@ function filtrar(corpo) {
       <div><h3 style="margin:4px 0;display:flex;gap:6px;flex-wrap:wrap;align-items:center">${h(x.produto)} <span class="bi-tam">${h(x.grade || 'ÚNICO')}</span></h3>
         <div class="muted peq">${h(x.cor)} · ${h(x.faccao)} · Lote ${h(x.lote)}</div></div>
       <div class="bi-nums"><div><small>Enviado</small><b>${fmt(x.qtd)}</b></div><div><small>Retornado</small><b style="color:#047857">${fmt(x.retornado)}</b></div><div><small>Pendente</small><b style="color:#c2410c">${fmt(x.saldo)}</b></div></div>
-      <div class="peq"><div><b>Status Facção:</b> ${h(x.status)} · <b>Prazo:</b> ${h(x.situacaoPrazo)}${x.entregue && x.dataEntrega ? ' (' + h(x.dataEntrega) + ')' : ''}</div>
+      <div class="peq"><div><b>Status Facção:</b> ${h(x.status)} · <b>Prazo:</b> ${h(x.situacaoPrazo)}${x.entregue && x.dataEntrega ? ' (' + h(x.dataEntrega) + ')' : x.chegou ? ' (chegou ' + h(x.chegouEm) + ')' : ''}</div>
         <div><b>Enviado:</b> ${h(x.envio || '-')} · <b>Previsão:</b> ${h(x.previsao || '-')}</div>
         ${x.observacoesConferencia.length ? `<div class="aviso-box"><b>Observações de conferência:</b> ${x.observacoesConferencia.map(h).join('; ')}</div>` : ''}
         ${x.pendentesConferencia ? `<div style="color:#b45309;font-weight:700">${fmt(x.pendentesConferencia)} retorno(s) sem conferência</div>` : ''}</div>
