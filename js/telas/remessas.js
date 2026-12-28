@@ -43,19 +43,39 @@ export async function render(el) {
   });
   el.querySelectorAll('[data-troca]').forEach(b => b.onclick = async () => {
     const r = lista.find(x => x.id === b.dataset.troca);
-    const cad = await cadastros(db);
+    const [cad, itens] = await Promise.all([cadastros(db),
+      ler(db.from('v_envios').select('id,sublote,produto,cor,tamanho,qtd,data_retorno,qtd_retornos').eq('remessa_id', r.id).order('lote').order('sublote'))]);
+    const voltou = (x) => !!x.data_retorno || x.qtd_retornos > 0;
+    const livres = itens.filter(x => !voltou(x));
+    if (!livres.length) { toast('Todos os sublotes deste romaneio já têm retorno. Não dá mais para trocar a facção.', 'erro'); return; }
     modal({
       titulo: `Trocar facção — romaneio nº ${r.numero}`,
-      corpo: `<p>Atual: <b>${h(r.faccao)}</b>. Só é permitido se ainda não houve nenhum retorno.</p>
+      corpo: `<p>Atual: <b>${h(r.faccao)}</b>. Marque só os sublotes que mudam de facção; os outros continuam neste romaneio.</p>
+        <div class="tabela-wrap"><table>
+          <thead><tr><th><input type="checkbox" id="tds" title="Marcar todos" style="width:auto"></th><th>Sublote</th><th>Produto</th><th>Cor</th><th>Tam.</th><th class="n">Peças</th></tr></thead>
+          <tbody>${itens.map(x => `<tr>
+            <td><input type="checkbox" data-env="${x.id}" aria-label="${h(x.sublote)}" style="width:auto" ${voltou(x) ? 'disabled' : ''}></td>
+            <td class="forte">${h(x.sublote)}${voltou(x) ? '<div class="peq muted">já tem retorno</div>' : ''}</td>
+            <td>${h(x.produto)}</td><td>${h(x.cor || '')}</td><td>${h(x.tamanho || '')}</td><td class="n">${num(x.qtd)}</td></tr>`).join('')}</tbody></table></div>
+        <p class="muted peq">Os marcados vão para um romaneio novo da outra facção, com a mesma data de envio e previsão. Se marcar todos, o romaneio inteiro muda de facção.</p>
         <label class="campo">Nova facção<select id="nf">${opcoes(cad.faccoes.filter(x => x.ativo && x.id !== r.faccao_id), null)}</select></label>
         <label class="campo" style="margin-top:8px">Motivo (mín. 8 caracteres)<input id="mt"></label>`,
+      aoAbrir: (m) => {
+        const cx = [...m.querySelectorAll('[data-env]:not(:disabled)')], tds = m.querySelector('#tds');
+        if (cx.length === 1) cx[0].checked = tds.checked = true;
+        tds.onchange = () => cx.forEach(c => { c.checked = tds.checked; });
+        cx.forEach(c => { c.onchange = () => { tds.checked = cx.every(k => k.checked); }; });
+      },
       botoes: [{ texto: 'Cancelar' }, {
         texto: 'Trocar', classe: 'pri', acao: async (m) => {
+          const ids = [...m.querySelectorAll('[data-env]:checked')].map(c => c.dataset.env);
           const nf = +m.querySelector('#nf').value, mt = m.querySelector('#mt').value.trim();
+          if (!ids.length) { toast('Marque pelo menos um sublote.', 'erro'); return false; }
           if (!nf) { toast('Escolha a nova facção.', 'erro'); return false; }
           if (mt.length < 8) { toast('Informe o motivo (mín. 8 caracteres).', 'erro'); return false; }
-          if (!await chamar(db, 'trocar_faccao_remessa', { p_remessa_id: r.id, p_nova_faccao: nf, p_motivo: mt })) return false;
-          toast('Facção alterada.', 'ok'); render(el);
+          const res = await chamar(db, 'trocar_faccao_envios', { p_remessa_id: r.id, p_envio_ids: ids, p_nova_faccao: nf, p_motivo: mt });
+          if (!res) return false;
+          toast(res.novo ? `Pronto: romaneio nº ${res.numero} criado para a nova facção. Imprima a ficha nova.` : 'Facção alterada.', 'ok'); render(el);
         }
       }]
     });

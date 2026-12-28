@@ -13,7 +13,7 @@ Substitui o app AppSheet "PRODUÇÃO - FENIX" e os web apps (Apps Script) CORTE 
 | 2 - Lotes de Produção | Seleciona sublotes e envia para facção (gera romaneio) | faccao |
 | Calandra | Estoque peça a peça / tecido corrido, iniciar e concluir operações | calandra |
 | Gestão de Facção | Envios em aberto, atraso, retorno parcial/total, conferência, ocorrência | faccao |
-| Romaneios | Reimpressão e troca de facção (antes de qualquer retorno) | faccao |
+| Romaneios | Reimpressão e troca de facção do romaneio inteiro ou só de alguns sublotes (os que ainda não têm retorno) | faccao |
 | Consertos | Acompanhamento das peças em conserto (sem pagamento separado) | faccao |
 | Fechamento Facção | Pagamento dos retornos: (voltou − defeito) × preço do Produto; aviso de variação já paga; "Ignorar esta linha"; estorno | financeiro |
 | Cadastros | Produtos, facções, cores, tamanhos, operadores | cadastros (admin) edita |
