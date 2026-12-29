@@ -1,7 +1,7 @@
 import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm';
 import { SUPABASE_URL, SUPABASE_KEY, SCHEMA, EMPRESA } from './config.js';
 // Versão publicada: muda a cada atualização para o navegador não usar telas antigas do cache
-const VERSAO = '202612281030'; // atualizar a cada publicação
+const VERSAO = '202612291000'; // atualizar a cada publicação
 import { h, toast, modal } from './util.js';
 
 // Chegou pelo link de "Esqueci minha senha" do e-mail?
@@ -34,6 +34,7 @@ export const ROTAS = [
   { hash: '#/consertos', nome: 'Consertos', ico: '🛠️', modulo: 'consertos' },
   { grupo: 'Gestão' },
   { hash: '#/fechamento', nome: 'Fechamento Facção', ico: '💰', modulo: 'fechamento' },
+  { hash: '#/dtf', nome: 'Vendas de DTF', ico: '🖨️', modulo: 'dtf', perfis: ['dtf', 'financeiro'] },
   { hash: '#/cadastros', nome: 'Cadastros', ico: '🗂️', modulo: 'cadastros' },
   { hash: '#/usuarios', nome: 'Usuários', ico: '👥', modulo: 'usuarios', perfil: 'admin' },
 ];
@@ -42,6 +43,7 @@ export const ROTAS = [
 export function podeVer(r) {
   if (!r.hash) return false;
   if (r.perfil && !tem(r.perfil)) return false;
+  if (r.perfis && !r.perfis.some(tem)) return false;
   if (ctx.perfis.includes('admin') && r.modulo === 'usuarios') return true;
   return !ctx.telas || !ctx.telas.length || ctx.telas.includes(r.modulo);
 }

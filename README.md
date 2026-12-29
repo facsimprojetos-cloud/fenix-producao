@@ -16,6 +16,7 @@ Substitui o app AppSheet "PRODUÇÃO - FENIX" e os web apps (Apps Script) CORTE 
 | Romaneios | Reimpressão e troca de facção do romaneio inteiro ou só de alguns sublotes (os que ainda não têm retorno) | faccao |
 | Consertos | Acompanhamento das peças em conserto (sem pagamento separado) | faccao |
 | Fechamento Facção | Pagamento dos retornos: (voltou − defeito) × preço do Produto; aviso de variação já paga; "Ignorar esta linha"; estorno | financeiro |
+| Vendas de DTF | Pedidos de DTF: valor, custo e lucro automáticos, preço de tabela ou especial (registra quem alterou), totais do mês e Excel. Custo e lucro só para o financeiro | dtf, financeiro |
 | Cadastros | Produtos, facções, cores, tamanhos, operadores | cadastros (admin) edita |
 | Usuários | Libera contas e define perfis | admin |
 

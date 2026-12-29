@@ -3,7 +3,7 @@ import { h, dataHora, chip, modal, ler, toast, msgErro, chamar, confirmar } from
 
 const PERFIS = [
   ['admin', 'Administrador (tudo)'], ['supervisor', 'Supervisor (editar e excluir qualquer lançamento)'], ['cadastros', 'Cadastros (produtos, facções, cores…)'], ['corte', 'Corte'], ['calandra', 'Calandra'],
-  ['faccao', 'Facção / Lotes / Consertos'], ['financeiro', 'Financeiro'], ['estoque', 'Estoque de insumos (tecido, aviamento, linha)'], ['consulta', 'Só consulta'],
+  ['faccao', 'Facção / Lotes / Consertos'], ['financeiro', 'Financeiro'], ['estoque', 'Estoque de insumos (tecido, aviamento, linha)'], ['dtf', 'Vendas de DTF (lança pedidos; não vê custo nem lucro)'], ['consulta', 'Só consulta'],
 ];
 
 export async function render(el) {
